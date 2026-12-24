@@ -1,0 +1,481 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:internet_connection_checker_plus/internet_connection_checker_plus.dart';
+
+class LoginPage extends StatefulWidget {
+  LoginPage({super.key, InternetConnection? internetConnection})
+    : _internetConnection = internetConnection ?? InternetConnection();
+
+  final InternetConnection _internetConnection;
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+  static final _municipalIdPattern = RegExp(
+    r'^WRK-\d{3}$',
+    caseSensitive: false,
+  );
+
+  final _formKey = GlobalKey<FormState>();
+  final _identityController = TextEditingController();
+  final _passwordController = TextEditingController();
+
+  late final StreamSubscription<InternetStatus> _connectivitySubscription;
+  bool? _hasInternet;
+  bool _isPasswordVisible = false;
+  bool _isSubmitting = false;
+  String? _submissionMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _connectivitySubscription = widget._internetConnection.onStatusChange
+        .listen(
+          (status) {
+            if (!mounted) return;
+            setState(() {
+              _hasInternet = status == InternetStatus.connected;
+            });
+          },
+          onError: (Object error) {
+            FlutterError.reportError(
+              FlutterErrorDetails(
+                exception: error,
+                library: 'internet connection monitoring',
+              ),
+            );
+            if (!mounted) return;
+            setState(() {
+              _hasInternet = null;
+            });
+          },
+        );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_connectivitySubscription.cancel());
+    _identityController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  String? _validateIdentity(String? value) {
+    final identity = value?.trim() ?? '';
+    if (identity.isEmpty) {
+      return 'Please enter your Email / Municipal ID.';
+    }
+
+    if (_emailPattern.hasMatch(identity) ||
+        _municipalIdPattern.hasMatch(identity)) {
+      return null;
+    }
+
+    return 'Enter a valid email address or Municipal ID (e.g. WRK-001).';
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Please enter your password.';
+    }
+    return null;
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+
+    _identityController.text = _identityController.text.trim();
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      setState(() {
+        _submissionMessage = null;
+      });
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isSubmitting = true;
+      _submissionMessage = null;
+    });
+
+    try {
+      final hasInternet = await widget._internetConnection.hasInternetAccess;
+      if (!mounted) return;
+
+      setState(() {
+        _hasInternet = hasInternet;
+        _submissionMessage = hasInternet
+            ? 'Sign-in is not configured yet. Please contact your administrator.'
+            : 'No internet connection. Please try again.';
+      });
+    } on Exception catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'login connectivity check',
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _submissionMessage =
+            'Unable to check your connection. Please try again.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  void _clearSubmissionMessage() {
+    if (_submissionMessage == null) return;
+    setState(() {
+      _submissionMessage = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final connectivityColor = switch (_hasInternet) {
+      true => const Color(0xFF177245),
+      false => const Color(0xFFB42318),
+      null => const Color(0xFF65737E),
+    };
+    final connectivityLabel = switch (_hasInternet) {
+      true => 'Online',
+      false => 'Offline',
+      null => 'Checking connection',
+    };
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 116,
+                      height: 116,
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(26),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF153D4A)
+                                .withValues(alpha: 0.08),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Image.asset(
+                          'assets/images/prawah_saarthi_logo.png',
+                          fit: BoxFit.contain,
+                          semanticLabel: 'Prawah Saarthi logo',
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'Prawah Saarthi',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      color: const Color(0xFF173B4A),
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Municipal field operations',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyLarge
+                        ?.copyWith(color: const Color(0xFF667780)),
+                  ),
+                  const SizedBox(height: 18),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: connectivityColor.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(30),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _hasInternet == null
+                                ? Icons.sync
+                                : _hasInternet!
+                                ? Icons.wifi
+                                : Icons.wifi_off,
+                            size: 16,
+                            color: connectivityColor,
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            connectivityLabel,
+                            style: TextStyle(
+                              color: connectivityColor,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: const Color(0xFFE5ECEC)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF153D4A)
+                              .withValues(alpha: 0.06),
+                          blurRadius: 28,
+                          offset: const Offset(0, 12),
+                        ),
+                      ],
+                    ),
+                    child: Form(
+                      key: _formKey,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Welcome back',
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(
+                                  color: const Color(0xFF173B4A),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                          const SizedBox(height: 5),
+                          const Text(
+                            'Sign in with your registered account.',
+                            style: TextStyle(
+                              color: Color(0xFF667780),
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          const _FieldLabel('Email / Municipal ID'),
+                          const SizedBox(height: 8),
+                          TextFormField(
+                            key: const Key('identity-field'),
+                            controller: _identityController,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.next,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            validator: _validateIdentity,
+                            onChanged: (_) => _clearSubmissionMessage(),
+                            decoration: _inputDecoration(
+                              hint: 'Email address or WRK-001',
+                              icon: Icons.badge_outlined,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          const _FieldLabel('Password'),
+                          const SizedBox(height: 8),
+                          TextFormField(
+                            key: const Key('password-field'),
+                            controller: _passwordController,
+                            obscureText: !_isPasswordVisible,
+                            textInputAction: TextInputAction.done,
+                            validator: _validatePassword,
+                            onChanged: (_) => _clearSubmissionMessage(),
+                            onFieldSubmitted: (_) => _submit(),
+                            decoration:
+                                _inputDecoration(
+                                  hint: 'Enter your password',
+                                  icon: Icons.lock_outline,
+                                ).copyWith(
+                                  suffixIcon: IconButton(
+                                    key: const Key(
+                                      'toggle-password-visibility',
+                                    ),
+                                    tooltip: _isPasswordVisible
+                                        ? 'Hide password'
+                                        : 'Show password',
+                                    onPressed: () {
+                                      setState(() {
+                                        _isPasswordVisible =
+                                            !_isPasswordVisible;
+                                      });
+                                    },
+                                    icon: Icon(
+                                      _isPasswordVisible
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                      color: const Color(0xFF667780),
+                                    ),
+                                  ),
+                                ),
+                          ),
+                          if (_submissionMessage != null) ...[
+                            const SizedBox(height: 16),
+                            _ErrorMessage(message: _submissionMessage!),
+                          ],
+                          const SizedBox(height: 24),
+                          SizedBox(
+                            height: 54,
+                            child: FilledButton(
+                              key: const Key('login-button'),
+                              onPressed: _isSubmitting ? null : _submit,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF087D68),
+                                disabledBackgroundColor: const Color(
+                                  0xFF7FAFA4,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              child: _isSubmitting
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text(
+                                      'Sign in',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'For authorized Prawah Saarthi municipal personnel',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Color(0xFF73828A), fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration({
+    required String hint,
+    required IconData icon,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      prefixIcon: Icon(icon, color: const Color(0xFF71818A), size: 21),
+      filled: true,
+      fillColor: const Color(0xFFF9FBFB),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(13),
+        borderSide: const BorderSide(color: Color(0xFFDCE5E6)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(13),
+        borderSide: const BorderSide(color: Color(0xFFDCE5E6)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(13),
+        borderSide: const BorderSide(color: Color(0xFF087D68), width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(13),
+        borderSide: const BorderSide(color: Color(0xFFB42318)),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(13),
+        borderSide: const BorderSide(color: Color(0xFFB42318), width: 1.5),
+      ),
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      label,
+      style: const TextStyle(
+        color: Color(0xFF243E49),
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+}
+
+class _ErrorMessage extends StatelessWidget {
+  const _ErrorMessage({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF3F1),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF4C7C2)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, size: 19, color: Color(0xFFB42318)),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Color(0xFF912018),
+                fontSize: 13,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
