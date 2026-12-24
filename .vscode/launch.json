@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Prawah Saarthi",
+      "request": "launch",
+      "type": "dart",
+      "toolArgs": [
+        "--dart-define-from-file=${workspaceFolder}/supabase_config.json"
+      ]
+    }
+  ]
+}

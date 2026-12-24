@@ -1,0 +1,2 @@
+[functions.login-with-municipal-id]
+verify_jwt = false

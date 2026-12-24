@@ -43,6 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/
 
 # Widget Preview related
 .widget_preview/
+
+# Local Supabase client configuration (public client key; never put service keys here)
+/supabase_config.json
+/supabase/.temp/

@@ -1,12 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:internet_connection_checker_plus/internet_connection_checker_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../services/authentication_service.dart';
+import 'dashboard_page.dart';
 
 class LoginPage extends StatefulWidget {
-  LoginPage({super.key, InternetConnection? internetConnection})
-    : _internetConnection = internetConnection ?? InternetConnection();
+  LoginPage({
+    super.key,
+    this.authenticationService,
+    InternetConnection? internetConnection,
+  }) : _internetConnection = internetConnection ?? InternetConnection();
 
+  final AuthenticationService? authenticationService;
   final InternetConnection _internetConnection;
 
   @override
@@ -96,6 +105,15 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
 
+    final authenticationService = widget.authenticationService;
+    if (authenticationService == null) {
+      setState(() {
+        _submissionMessage =
+            'Supabase is not configured. Check supabase_config.json.';
+      });
+      return;
+    }
+
     FocusScope.of(context).unfocus();
     setState(() {
       _isSubmitting = true;
@@ -106,25 +124,55 @@ class _LoginPageState extends State<LoginPage> {
       final hasInternet = await widget._internetConnection.hasInternetAccess;
       if (!mounted) return;
 
-      setState(() {
-        _hasInternet = hasInternet;
-        _submissionMessage = hasInternet
-            ? 'Sign-in is not configured yet. Please contact your administrator.'
-            : 'No internet connection. Please try again.';
-      });
-    } on Exception catch (error, stackTrace) {
-      FlutterError.reportError(
-        FlutterErrorDetails(
-          exception: error,
-          stack: stackTrace,
-          library: 'login connectivity check',
-        ),
+      if (!hasInternet) {
+        setState(() {
+          _hasInternet = false;
+          _submissionMessage = 'No internet connection. Please try again.';
+        });
+        return;
+      }
+
+      await authenticationService.signIn(
+        _identityController.text,
+        _passwordController.text,
       );
       if (!mounted) return;
-      setState(() {
-        _submissionMessage =
-            'Unable to check your connection. Please try again.';
-      });
+
+      Navigator.of(context).pushReplacement<void, void>(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              DashboardPage(authenticationService: authenticationService),
+        ),
+      );
+    } on AuthRetryableFetchException {
+      _showSubmissionError('No internet connection. Please try again.');
+    } on AuthException catch (error) {
+      final statusCode = error.statusCode;
+      _showSubmissionError(
+        statusCode == '400' || statusCode == '401'
+            ? 'Invalid Email / Municipal ID or Password.'
+            : 'Authentication server error. Please try again later.',
+      );
+    } on FunctionException catch (error) {
+      _showSubmissionError(
+        error.status == 401
+            ? 'Invalid Email / Municipal ID or Password.'
+            : error.status == 0
+            ? 'No internet connection. Please try again.'
+            : error.status == 404
+            ? 'Work ID sign-in is not deployed yet.'
+            : 'Authentication server error. Please try again later.',
+      );
+    } on TimeoutException {
+      _showSubmissionError('No internet connection. Please try again.');
+    } on PlatformException {
+      _showSubmissionError(
+        'Could not securely save your session. Please try again.',
+      );
+    } on FormatException {
+      _showSubmissionError(
+        'Authentication server error. Please try again later.',
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -132,6 +180,13 @@ class _LoginPageState extends State<LoginPage> {
         });
       }
     }
+  }
+
+  void _showSubmissionError(String message) {
+    if (!mounted) return;
+    setState(() {
+      _submissionMessage = message;
+    });
   }
 
   void _clearSubmissionMessage() {

@@ -1,13 +1,39 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'screens/dashboard_page.dart';
 import 'screens/login_page.dart';
+import 'services/authentication_service.dart';
+import 'services/secure_auth_local_storage.dart';
+import 'supabase_config.dart';
 
-void main() {
-  runApp(const MyApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  AuthenticationService? authenticationService;
+  if (isSupabaseConfigured) {
+    await Supabase.initialize(
+      url: supabaseUrl,
+      publishableKey: supabasePublishableKey,
+      authOptions: FlutterAuthClientOptions(
+        localStorage: SecureAuthLocalStorage(
+          sessionKey: 'prawah_saarthi.supabase.session',
+        ),
+      ),
+      debug: false,
+    );
+    authenticationService = SupabaseAuthenticationService(
+      Supabase.instance.client,
+    );
+  }
+
+  runApp(MyApp(authenticationService: authenticationService));
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.authenticationService});
+
+  final AuthenticationService? authenticationService;
 
   @override
   Widget build(BuildContext context) {
@@ -21,7 +47,9 @@ class MyApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFFF4F8F8),
         useMaterial3: true,
       ),
-      home: LoginPage(),
+      home: authenticationService?.isAuthenticated == true
+          ? DashboardPage(authenticationService: authenticationService!)
+          : LoginPage(authenticationService: authenticationService),
     );
   }
 }
