@@ -6,16 +6,19 @@ import 'package:internet_connection_checker_plus/internet_connection_checker_plu
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/authentication_service.dart';
+import '../services/task_dashboard_service.dart';
 import 'dashboard_page.dart';
 
 class LoginPage extends StatefulWidget {
   LoginPage({
     super.key,
     this.authenticationService,
+    this.taskDashboardService,
     InternetConnection? internetConnection,
   }) : _internetConnection = internetConnection ?? InternetConnection();
 
   final AuthenticationService? authenticationService;
+  final TaskDashboardService? taskDashboardService;
   final InternetConnection _internetConnection;
 
   @override
@@ -25,7 +28,7 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
   static final _municipalIdPattern = RegExp(
-    r'^WRK-\d{3}$',
+    r'^(WRK|INS|SUP|CL)-\d{3}$',
     caseSensitive: false,
   );
 
@@ -84,7 +87,8 @@ class _LoginPageState extends State<LoginPage> {
       return null;
     }
 
-    return 'Enter a valid email address or Municipal ID (e.g. WRK-001).';
+    return 'Enter a valid email address or Municipal ID '
+        '(e.g. WRK-001, INS-001, SUP-001, or CL-001).';
   }
 
   String? _validatePassword(String? value) {
@@ -140,8 +144,10 @@ class _LoginPageState extends State<LoginPage> {
 
       Navigator.of(context).pushReplacement<void, void>(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              DashboardPage(authenticationService: authenticationService),
+          builder: (_) => DashboardPage(
+            authenticationService: authenticationService,
+            taskDashboardService: widget.taskDashboardService,
+          ),
         ),
       );
     } on AuthRetryableFetchException {
@@ -350,7 +356,7 @@ class _LoginPageState extends State<LoginPage> {
                             validator: _validateIdentity,
                             onChanged: (_) => _clearSubmissionMessage(),
                             decoration: _inputDecoration(
-                              hint: 'Email address or WRK-001',
+                              hint: 'Email address or Municipal ID',
                               icon: Icons.badge_outlined,
                             ),
                           ),

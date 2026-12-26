@@ -1,10 +1,10 @@
 const supabaseUrl = String.fromEnvironment(
   'SUPABASE_URL',
-  defaultValue: 'https://tszmhltyqfuzolortvgi.supabase.co',
+  defaultValue: 'https://ayufspnnzfztirfuvbad.supabase.co',
 );
 const supabasePublishableKey = String.fromEnvironment(
   'SUPABASE_PUBLISHABLE_KEY',
-  defaultValue: 'sb_publishable_nIx_2MCz4SR4V9yIC43EAQ_zCdd5VvM',
+  defaultValue: 'sb_publishable_iC7ezQ611dbttATxI8rIdw_p1KlLA-D',
 );
 
 bool get isSupabaseConfigured =>

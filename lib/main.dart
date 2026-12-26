@@ -5,12 +5,14 @@ import 'screens/dashboard_page.dart';
 import 'screens/login_page.dart';
 import 'services/authentication_service.dart';
 import 'services/secure_auth_local_storage.dart';
+import 'services/task_dashboard_service.dart';
 import 'supabase_config.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   AuthenticationService? authenticationService;
+  TaskDashboardService? taskDashboardService;
   if (isSupabaseConfigured) {
     await Supabase.initialize(
       url: supabaseUrl,
@@ -22,18 +24,28 @@ Future<void> main() async {
       ),
       debug: false,
     );
-    authenticationService = SupabaseAuthenticationService(
-      Supabase.instance.client,
-    );
+    final client = Supabase.instance.client;
+    authenticationService = SupabaseAuthenticationService(client);
+    taskDashboardService = SupabaseTaskDashboardService(client);
   }
 
-  runApp(MyApp(authenticationService: authenticationService));
+  runApp(
+    MyApp(
+      authenticationService: authenticationService,
+      taskDashboardService: taskDashboardService,
+    ),
+  );
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key, this.authenticationService});
+  const MyApp({
+    super.key,
+    this.authenticationService,
+    this.taskDashboardService,
+  });
 
   final AuthenticationService? authenticationService;
+  final TaskDashboardService? taskDashboardService;
 
   @override
   Widget build(BuildContext context) {
@@ -48,8 +60,14 @@ class MyApp extends StatelessWidget {
         useMaterial3: true,
       ),
       home: authenticationService?.isAuthenticated == true
-          ? DashboardPage(authenticationService: authenticationService!)
-          : LoginPage(authenticationService: authenticationService),
+          ? DashboardPage(
+              authenticationService: authenticationService!,
+              taskDashboardService: taskDashboardService,
+            )
+          : LoginPage(
+              authenticationService: authenticationService,
+              taskDashboardService: taskDashboardService,
+            ),
     );
   }
 }

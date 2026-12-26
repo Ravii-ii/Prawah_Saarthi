@@ -2,13 +2,22 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/task_dashboard_data.dart';
+import '../models/user_role.dart';
 import '../services/authentication_service.dart';
+import '../services/task_dashboard_service.dart';
 import 'login_page.dart';
+import 'task_details_page.dart';
 
 class DashboardPage extends StatefulWidget {
-  const DashboardPage({super.key, required this.authenticationService});
+  const DashboardPage({
+    super.key,
+    required this.authenticationService,
+    this.taskDashboardService,
+  });
 
   final AuthenticationService authenticationService;
+  final TaskDashboardService? taskDashboardService;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -18,19 +27,143 @@ class _DashboardPageState extends State<DashboardPage> {
   late final StreamSubscription<void> _signedOutSubscription;
   bool _isSigningOut = false;
   bool _returningToLogin = false;
+  int _selectedTab = 0;
   String? _errorMessage;
+  bool _isProfileLoading = true;
+  bool _isTasksLoading = true;
+  int _dashboardRequestVersion = 0;
+  String? _profileError;
+  String? _tasksError;
+  EmployeeProfile? _employeeProfile;
+  EmployeeDashboardData? _dashboardData;
+
+  UserRole? get _role => _employeeProfile?.role;
 
   @override
   void initState() {
     super.initState();
     _signedOutSubscription = widget.authenticationService.signedOutEvents
         .listen((_) => _returnToLogin());
+    unawaited(_loadDashboardData());
   }
 
   @override
   void dispose() {
     unawaited(_signedOutSubscription.cancel());
     super.dispose();
+  }
+
+  Future<void> _loadDashboardData() async {
+    final requestVersion = ++_dashboardRequestVersion;
+    final service = widget.taskDashboardService;
+    if (service == null) {
+      if (!mounted) return;
+      setState(() {
+        _profileError = 'Supabase dashboard service is not configured.';
+        _tasksError = _profileError;
+        _isProfileLoading = false;
+        _isTasksLoading = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _isProfileLoading = true;
+      _isTasksLoading = true;
+      _profileError = null;
+      _tasksError = null;
+      _employeeProfile = null;
+      _dashboardData = null;
+    });
+
+    late final EmployeeProfile profile;
+    try {
+      profile = await service.loadEmployeeProfile().timeout(
+        const Duration(seconds: 20),
+      );
+      if (!mounted || requestVersion != _dashboardRequestVersion) return;
+      setState(() {
+        _employeeProfile = profile;
+        _isProfileLoading = false;
+      });
+    } on Exception catch (error, stackTrace) {
+      _handleProfileLoadFailure(error, stackTrace, requestVersion);
+      return;
+    } on StateError catch (error, stackTrace) {
+      _handleProfileLoadFailure(error, stackTrace, requestVersion);
+      return;
+    }
+
+    try {
+      final tasks = await service
+          .loadAssignedTasks(profile)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted || requestVersion != _dashboardRequestVersion) return;
+      setState(() {
+        _dashboardData = EmployeeDashboardData(
+          role: profile.role,
+          firstName: profile.firstName,
+          lastName: profile.lastName,
+          tasks: tasks,
+        );
+        _isTasksLoading = false;
+      });
+    } on Exception catch (error, stackTrace) {
+      _handleTasksLoadFailure(error, stackTrace, requestVersion);
+    } on StateError catch (error, stackTrace) {
+      _handleTasksLoadFailure(error, stackTrace, requestVersion);
+    }
+  }
+
+  void _handleProfileLoadFailure(
+    Object error,
+    StackTrace stackTrace,
+    int requestVersion,
+  ) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stackTrace,
+        library: 'employee home data',
+      ),
+    );
+    if (!mounted || requestVersion != _dashboardRequestVersion) return;
+    setState(() {
+      _profileError = 'Unable to load your profile. $error';
+      _tasksError = _profileError;
+      _isProfileLoading = false;
+      _isTasksLoading = false;
+    });
+  }
+
+  void _handleTasksLoadFailure(
+    Object error,
+    StackTrace stackTrace,
+    int requestVersion,
+  ) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stackTrace,
+        library: 'employee task assignments',
+      ),
+    );
+    if (!mounted || requestVersion != _dashboardRequestVersion) return;
+    setState(() {
+      _tasksError = 'Unable to load assigned tasks. $error';
+      _isTasksLoading = false;
+    });
+  }
+
+  void _openTaskDetails(String taskId) {
+    final service = widget.taskDashboardService;
+    if (service == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            TaskDetailsPage(taskId: taskId, taskDashboardService: service),
+      ),
+    );
   }
 
   Future<void> _signOut() async {
@@ -64,19 +197,47 @@ class _DashboardPageState extends State<DashboardPage> {
     _returningToLogin = true;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            LoginPage(authenticationService: widget.authenticationService),
+        builder: (_) => LoginPage(
+          authenticationService: widget.authenticationService,
+          taskDashboardService: widget.taskDashboardService,
+        ),
       ),
       (_) => false,
     );
   }
 
+  void _openNotifications() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const _BackendUnavailablePage(
+          title: 'Notifications',
+          description:
+              'A notifications data source is not configured in this project. '
+              'No sample notifications are shown.',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final role = _role;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Prawah Saarthi'),
         actions: [
+          IconButton(
+            tooltip: 'Notifications',
+            onPressed: _openNotifications,
+            icon: const Icon(Icons.notifications_none),
+          ),
+          IconButton(
+            tooltip: 'Profile',
+            onPressed: () => setState(() => _selectedTab = 3),
+            icon: const Icon(Icons.account_circle_outlined),
+          ),
           TextButton.icon(
             onPressed: _isSigningOut ? null : _signOut,
             icon: _isSigningOut
@@ -91,43 +252,754 @@ class _DashboardPageState extends State<DashboardPage> {
           const SizedBox(width: 8),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.water_drop_outlined,
-                  size: 56,
-                  color: Color(0xFF087D68),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'You’re signed in',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    color: const Color(0xFF173B4A),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  widget.authenticationService.userEmail ?? '',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFF667780)),
-                ),
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 18),
+      body: Column(
+        children: [
+          if (_errorMessage != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text(
+                _errorMessage!,
+                style: TextStyle(color: theme.colorScheme.error),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          Expanded(child: _buildSelectedTab(role)),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedTab,
+        onDestinationSelected: (index) {
+          setState(() {
+            _selectedTab = index;
+          });
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.space_dashboard_outlined),
+            selectedIcon: Icon(Icons.space_dashboard),
+            label: 'Dashboard',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.assignment_outlined),
+            selectedIcon: Icon(Icons.assignment),
+            label: 'Tasks',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.map_outlined),
+            selectedIcon: Icon(Icons.map),
+            label: 'Map',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: 'Profile',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSelectedTab(UserRole? role) {
+    return switch (_selectedTab) {
+      0 => _HomeTab(
+        name:
+            _employeeProfile?.displayName ??
+            widget.authenticationService.userDisplayName,
+        role: _role,
+        dashboard: _dashboardData,
+        isProfileLoading: _isProfileLoading,
+        isTasksLoading: _isTasksLoading,
+        error: _tasksError ?? _profileError,
+        onRetry: _loadDashboardData,
+        onOpenTask: _openTaskDetails,
+      ),
+      1 => _TasksTab(
+        dashboard: _dashboardData,
+        isLoading: _isTasksLoading,
+        error: _tasksError ?? _profileError,
+        onRetry: _loadDashboardData,
+        onOpenTask: _openTaskDetails,
+      ),
+      2 => const _BackendUnavailablePage(
+        title: 'Map',
+        description:
+            'No authorized task-location data source is configured. '
+            'Locations are not available in this app yet.',
+      ),
+      _ => _ProfileTab(
+        authenticationService: widget.authenticationService,
+        role: role,
+      ),
+    };
+  }
+}
+
+class _HomeTab extends StatelessWidget {
+  const _HomeTab({
+    required this.name,
+    required this.role,
+    required this.dashboard,
+    required this.isProfileLoading,
+    required this.isTasksLoading,
+    required this.error,
+    required this.onRetry,
+    required this.onOpenTask,
+  });
+
+  final String? name;
+  final UserRole? role;
+  final EmployeeDashboardData? dashboard;
+  final bool isProfileLoading;
+  final bool isTasksLoading;
+  final String? error;
+  final Future<void> Function() onRetry;
+  final ValueChanged<String> onOpenTask;
+
+  @override
+  Widget build(BuildContext context) {
+    final displayName = name?.trim().isNotEmpty == true
+        ? name!.trim()
+        : 'Signed-in user';
+    final roleLabel =
+        role?.label ??
+        (isProfileLoading ? 'Loading your role…' : 'Role unavailable');
+
+    return RefreshIndicator(
+      onRefresh: onRetry,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+        children: [
+          Card(
+            key: const Key('welcome-card'),
+            color: const Color(0xFF087D68),
+            elevation: 0,
+            margin: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    _errorMessage!,
-                    style: const TextStyle(color: Color(0xFFB42318)),
-                    textAlign: TextAlign.center,
+                    'Welcome, $displayName',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    roleLabel,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
-              ],
+              ),
             ),
+          ),
+          const SizedBox(height: 20),
+          _TodaySummarySection(dashboard: dashboard, isLoading: isTasksLoading),
+          const SizedBox(height: 22),
+          _TodayTasksSection(
+            dashboard: dashboard,
+            isLoading: isTasksLoading,
+            error: error,
+            onRetry: onRetry,
+            onOpenTask: onOpenTask,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TodaySummarySection extends StatelessWidget {
+  const _TodaySummarySection({
+    required this.dashboard,
+    required this.isLoading,
+  });
+
+  final EmployeeDashboardData? dashboard;
+  final bool isLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Work Summary',
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: const Color(0xFF173B4A),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _SummaryCard(
+                title: 'Assigned',
+                count: dashboard?.assignedCount,
+                isLoading: isLoading,
+                icon: Icons.assignment_outlined,
+                color: const Color(0xFF087D68),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _SummaryCard(
+                title: 'Completed',
+                count: dashboard?.completedCount,
+                isLoading: isLoading,
+                icon: Icons.check_circle_outline,
+                color: const Color(0xFF177245),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _SummaryCard(
+                title: 'Pending',
+                count: dashboard?.pendingCount,
+                isLoading: isLoading,
+                icon: Icons.pending_actions_outlined,
+                color: const Color(0xFFB54708),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({
+    required this.title,
+    required this.count,
+    required this.isLoading,
+    required this.icon,
+    required this.color,
+  });
+
+  final String title;
+  final int? count;
+  final bool isLoading;
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: color.withValues(alpha: 0.08),
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: color.withValues(alpha: 0.22)),
+      ),
+      child: SizedBox(
+        height: 108,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 10),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: color, size: 20),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  isLoading || count == null ? '—' : '$count',
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 25,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    color: Color(0xFF465B65),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TodayTasksSection extends StatelessWidget {
+  const _TodayTasksSection({
+    required this.dashboard,
+    required this.isLoading,
+    required this.error,
+    required this.onRetry,
+    required this.onOpenTask,
+  });
+
+  final EmployeeDashboardData? dashboard;
+  final bool isLoading;
+  final String? error;
+  final Future<void> Function() onRetry;
+  final ValueChanged<String> onOpenTask;
+
+  @override
+  Widget build(BuildContext context) {
+    final tasks = dashboard?.tasks ?? const <EmployeeTask>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                "Today's Tasks",
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: const Color(0xFF173B4A),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            IconButton(
+              key: const Key('refresh-today-tasks'),
+              tooltip: 'Refresh tasks',
+              onPressed: isLoading ? null : onRetry,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (isLoading)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (error != null)
+          _ErrorNotice(message: error!, onRetry: onRetry)
+        else if (dashboard != null && tasks.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Text(
+              'No tasks assigned for today',
+              style: TextStyle(color: Color(0xFF65737E)),
+            ),
+          )
+        else if (dashboard != null)
+          for (final entry in tasks) ...[
+            _TaskCard(
+              entry: entry,
+              role: dashboard!.role,
+              onTap: () => onOpenTask(entry.task.taskId),
+            ),
+            if (entry != tasks.last) const SizedBox(height: 12),
+          ],
+      ],
+    );
+  }
+}
+
+class _ErrorNotice extends StatelessWidget {
+  const _ErrorNotice({required this.message, required this.onRetry});
+
+  final String message;
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(message, style: const TextStyle(color: Color(0xFFB42318))),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Retry'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TaskCard extends StatelessWidget {
+  const _TaskCard({
+    required this.entry,
+    required this.role,
+    required this.onTap,
+  });
+
+  final EmployeeTask entry;
+  final UserRole role;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final task = entry.task;
+    return Card(
+      color: Colors.white,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0xFFE5ECEC)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                task.title?.isNotEmpty == true ? task.title! : task.taskId,
+                style: const TextStyle(
+                  color: Color(0xFF173B4A),
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              _TaskInfoLine(
+                icon: Icons.location_on_outlined,
+                label: task.address?.isNotEmpty == true
+                    ? task.address!
+                    : 'Address not provided',
+              ),
+              const SizedBox(height: 7),
+              _TaskInfoLine(
+                icon: Icons.event_outlined,
+                label: 'Due: ${_formatTaskDate(task.dueDate ?? task.dueAt)}',
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 12,
+                runSpacing: 7,
+                children: [
+                  _TaskInfoLine(
+                    icon: Icons.flag_outlined,
+                    label: 'Priority: ${_formatLabel(task.priority)}',
+                  ),
+                  _TaskInfoLine(
+                    icon: Icons.circle_outlined,
+                    label: 'Status: ${_formatLabel(task.status)}',
+                  ),
+                ],
+              ),
+              if (role == UserRole.fieldWorker) ...[
+                const SizedBox(height: 7),
+                _TaskInfoLine(
+                  icon: Icons.groups_outlined,
+                  label: entry.crewLeaderAssigned
+                      ? 'Crew leader: '
+                            '${entry.crewLeaderName ?? 'Details unavailable'}'
+                      : 'Crew leader: Not assigned',
+                ),
+              ],
+              if (role == UserRole.crewLeader) ...[
+                const SizedBox(height: 7),
+                _TaskInfoLine(
+                  icon: Icons.people_outline,
+                  label: entry.workerNames.isEmpty
+                      ? 'Workers: None assigned'
+                      : 'Workers: ${entry.workerNames.join(', ')}',
+                ),
+              ],
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: onTap,
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('View Details'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskInfoLine extends StatelessWidget {
+  const _TaskInfoLine({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 17, color: const Color(0xFF087D68)),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            label,
+            style: const TextStyle(color: Color(0xFF465B65), height: 1.3),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TasksTab extends StatelessWidget {
+  const _TasksTab({
+    required this.dashboard,
+    required this.isLoading,
+    required this.error,
+    required this.onRetry,
+    required this.onOpenTask,
+  });
+
+  final EmployeeDashboardData? dashboard;
+  final bool isLoading;
+  final String? error;
+  final Future<void> Function() onRetry;
+  final ValueChanged<String> onOpenTask;
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: onRetry,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text(
+            'Tasks',
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              color: const Color(0xFF173B4A),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (isLoading)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: CircularProgressIndicator(),
+              ),
+            )
+          else if (error != null)
+            _ErrorNotice(message: error!, onRetry: onRetry)
+          else if (dashboard != null && dashboard!.tasks.isEmpty)
+            const Text(
+              'No tasks assigned for today',
+              style: TextStyle(color: Color(0xFF65737E)),
+            )
+          else if (dashboard != null)
+            for (final entry in dashboard!.tasks) ...[
+              _TaskCard(
+                entry: entry,
+                role: dashboard!.role,
+                onTap: () => onOpenTask(entry.task.taskId),
+              ),
+              if (entry != dashboard!.tasks.last) const SizedBox(height: 12),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+String _formatTaskDate(String? value) {
+  final date = DateTime.tryParse(value ?? '');
+  if (date == null) return 'Not set';
+  final local = date.toLocal();
+  String twoDigits(int number) => number.toString().padLeft(2, '0');
+  return '${twoDigits(local.day)}/${twoDigits(local.month)}/${local.year} '
+      '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
+}
+
+String _formatLabel(String? value) {
+  if (value == null || value.trim().isEmpty) return 'Not set';
+  return value
+      .trim()
+      .replaceAll(RegExp(r'[_-]+'), ' ')
+      .split(RegExp(r'\s+'))
+      .map(
+        (word) => word.isEmpty
+            ? word
+            : '${word[0].toUpperCase()}${word.substring(1).toLowerCase()}',
+      )
+      .join(' ');
+}
+
+class _ProfileTab extends StatelessWidget {
+  const _ProfileTab({required this.authenticationService, required this.role});
+
+  final AuthenticationService authenticationService;
+  final UserRole? role;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text(
+          'Profile',
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            color: const Color(0xFF173B4A),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 16),
+        _ProfileValue(
+          label: 'Name',
+          value: authenticationService.userDisplayName,
+        ),
+        _ProfileValue(label: 'User ID', value: authenticationService.userId),
+        _ProfileValue(label: 'Email', value: authenticationService.userEmail),
+        _ProfileValue(label: 'Role', value: role?.label),
+        const _ProfileValue(
+          label: 'Department',
+          value: null,
+          unavailableHint: 'Not provided by the current backend integration',
+        ),
+        const _ProfileValue(
+          label: 'Assigned jurisdiction',
+          value: null,
+          unavailableHint: 'Not provided by the current backend integration',
+        ),
+        const _ProfileValue(
+          label: 'Permissions',
+          value: null,
+          unavailableHint: 'No permissions endpoint or claim is configured',
+        ),
+      ],
+    );
+  }
+}
+
+class _ProfileValue extends StatelessWidget {
+  const _ProfileValue({
+    required this.label,
+    required this.value,
+    this.unavailableHint,
+  });
+
+  final String label;
+  final String? value;
+  final String? unavailableHint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Colors.white,
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFE5ECEC)),
+      ),
+      child: ListTile(
+        title: Text(label),
+        subtitle: Text(
+          value ?? unavailableHint ?? 'Not available',
+          style: TextStyle(
+            color: value == null
+                ? const Color(0xFF65737E)
+                : const Color(0xFF173B4A),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NoticeCard extends StatelessWidget {
+  const _NoticeCard({
+    required this.icon,
+    required this.title,
+    required this.message,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Colors.white,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0xFFE5ECEC)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: const Color(0xFF087D68)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Color(0xFF173B4A),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(message, style: const TextStyle(height: 1.4)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BackendUnavailablePage extends StatelessWidget {
+  const _BackendUnavailablePage({
+    required this.title,
+    required this.description,
+  });
+
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: _NoticeCard(
+            icon: Icons.cloud_off_outlined,
+            title: '$title unavailable',
+            message: description,
           ),
         ),
       ),
