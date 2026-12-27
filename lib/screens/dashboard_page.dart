@@ -176,6 +176,7 @@ class _DashboardPageState extends State<DashboardPage> {
           workerContacts: employeeTask?.workerContacts ?? const [],
           crewLeaderContact: employeeTask?.crewLeaderContact,
           crewLeaderName: employeeTask?.crewLeaderName,
+          inspectorId: employeeTask?.inspectorId,
         ),
       ),
     );
@@ -668,6 +669,14 @@ class _TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final task = entry.task;
+    final normalizedStatus = (task.status ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\s-]+'), '_');
+    final displayStatus =
+        role == UserRole.inspector && normalizedStatus == 'submitted'
+        ? 'inspection_pending'
+        : task.status;
     return Card(
       color: Colors.white,
       elevation: 0,
@@ -715,11 +724,12 @@ class _TaskCard extends StatelessWidget {
                   ),
                   _TaskInfoLine(
                     icon: Icons.circle_outlined,
-                    label: 'Status: ${_formatLabel(task.status)}',
+                    label: 'Status: ${_formatLabel(displayStatus)}',
                   ),
                 ],
               ),
-              if (role == UserRole.fieldWorker) ...[
+              if (role == UserRole.fieldWorker ||
+                  role == UserRole.inspector) ...[
                 const SizedBox(height: 7),
                 _TaskInfoLine(
                   icon: Icons.groups_outlined,

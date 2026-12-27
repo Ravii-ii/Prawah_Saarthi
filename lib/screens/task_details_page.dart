@@ -22,6 +22,7 @@ class TaskDetailsPage extends StatefulWidget {
     this.workerContacts = const [],
     this.crewLeaderContact,
     this.crewLeaderName,
+    this.inspectorId,
   });
 
   final String taskId;
@@ -31,6 +32,7 @@ class TaskDetailsPage extends StatefulWidget {
   final List<EmployeeContact> workerContacts;
   final EmployeeContact? crewLeaderContact;
   final String? crewLeaderName;
+  final String? inspectorId;
 
   @override
   State<TaskDetailsPage> createState() => _TaskDetailsPageState();
@@ -52,6 +54,8 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   bool _isPollingTask = false;
   String? _syncWarning;
   final TextEditingController _feedbackController = TextEditingController();
+  final TextEditingController _inspectionRemarksController =
+      TextEditingController();
   final ScrollController _pageScrollController = ScrollController();
 
   @override
@@ -66,6 +70,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     _taskPollingTimer?.cancel();
     _realtimeRetryTimer?.cancel();
     _feedbackController.dispose();
+    _inspectionRemarksController.dispose();
     _pageScrollController.dispose();
     super.dispose();
   }
@@ -74,6 +79,8 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     final profile = widget.employeeProfile;
     return profile?.role == UserRole.crewLeader;
   }
+
+  bool get _isInspector => widget.employeeProfile?.role == UserRole.inspector;
 
   Future<void> _loadTask() async {
     setState(() {
@@ -90,6 +97,9 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
         if (_feedbackController.text.isEmpty) {
           _feedbackController.text =
               task.blockedReason ?? task.taskFeedback ?? '';
+        }
+        if (_inspectionRemarksController.text.isEmpty) {
+          _inspectionRemarksController.text = task.inspectionRemarks ?? '';
         }
         _isLoading = false;
       });
@@ -564,6 +574,48 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     }
   }
 
+  Future<void> _reviewTask(String action) async {
+    final service = widget.taskDashboardService;
+    final status = _normalizeStatus(_task?.status);
+    if (service is! SupabaseTaskDashboardService ||
+        !_isInspector ||
+        (status != 'inspection_pending' && status != 'submitted')) {
+      return;
+    }
+
+    setState(() => _isActionRunning = true);
+    try {
+      final task = await service.reviewTaskWithEvidence(
+        taskId: widget.taskId,
+        action: action,
+        evidence: [
+          for (final draft in _draftEvidence)
+            TaskEvidenceUpload(
+              bytes: draft.bytes,
+              fileName: draft.fileName,
+              latitude: draft.latitude,
+              longitude: draft.longitude,
+              capturedAt: draft.capturedAt.toIso8601String(),
+              capturedAddress: draft.capturedAddress ?? '',
+            ),
+        ],
+        remarks: _inspectionRemarksController.text,
+      );
+      if (!mounted) return;
+      setState(() {
+        _task = task;
+        _draftEvidence.clear();
+      });
+      await _loadWorkflowData();
+    } on Exception catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Inspection failed: $error')));
+    } finally {
+      if (mounted) setState(() => _isActionRunning = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -598,11 +650,21 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
 
   Widget _buildContent() {
     final task = _task!;
-    final status = task.status ?? 'Not provided';
     final normalizedStatus = _normalizeStatus(task.status);
+    final status =
+        _isInspector &&
+            (normalizedStatus == 'submitted' ||
+                normalizedStatus == 'inspection_pending')
+        ? 'Inspection Pending'
+        : task.status ?? 'Not provided';
     final canStart =
         _isCrewLeader &&
-        const {'created', 'assigned', 'accepted'}.contains(normalizedStatus);
+        const {
+          'created',
+          'assigned',
+          'accepted',
+          'pending',
+        }.contains(normalizedStatus);
     final canBlock = _isCrewLeader && normalizedStatus == 'in_progress';
     final canSubmitBlocked =
         _isCrewLeader &&
@@ -620,12 +682,62 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
         ) &&
         !_isActionRunning;
     final submittedStatus = normalizedStatus == 'submitted';
+    final canInspect =
+        _isInspector &&
+        (normalizedStatus == 'inspection_pending' ||
+            normalizedStatus == 'submitted');
+    final canReview =
+        !_isActionRunning &&
+        _draftEvidence.every(
+          (evidence) => evidence.capturedAddress?.trim().isNotEmpty == true,
+        );
     final canEditFeedback =
         _isCrewLeader &&
         (normalizedStatus == 'created' ||
             normalizedStatus == 'assigned' ||
             normalizedStatus == 'accepted' ||
             normalizedStatus == 'in_progress');
+    final inspectionUploaderIds = <String>{
+      if (task.assignedInspectorId?.isNotEmpty == true)
+        task.assignedInspectorId!,
+      if (widget.inspectorId?.isNotEmpty == true) widget.inspectorId!,
+      if (_isInspector) widget.employeeProfile!.userId,
+    };
+    final inspectionEvidence = _evidence
+        .where(
+          (evidence) => inspectionUploaderIds.contains(evidence.uploadedBy),
+        )
+        .toList();
+    final teamEvidence = _evidence
+        .where(
+          (evidence) => !inspectionUploaderIds.contains(evidence.uploadedBy),
+        )
+        .toList();
+    final evidenceSections = _isInspector
+        ? [
+            (
+              title: 'Task Evidence - Uploaded by Team',
+              uploaderLabel: 'Uploaded by Team',
+              evidence: teamEvidence,
+            ),
+            (
+              title: 'Inspection Evidence - Uploaded by Inspector',
+              uploaderLabel: 'Uploaded by Inspector',
+              evidence: inspectionEvidence,
+            ),
+          ]
+        : [
+            (
+              title: 'Inspection Evidence - Uploaded by Inspector',
+              uploaderLabel: 'Uploaded by Inspector',
+              evidence: inspectionEvidence,
+            ),
+            (
+              title: 'Task Evidence - Uploaded by Team',
+              uploaderLabel: 'Uploaded by Team',
+              evidence: teamEvidence,
+            ),
+          ];
 
     return ListView(
       controller: _pageScrollController,
@@ -638,6 +750,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
           crewLeaderContact: widget.crewLeaderContact,
           crewLeaderName: widget.crewLeaderName,
           isFieldWorker: widget.employeeProfile?.role == UserRole.fieldWorker,
+          isInspector: _isInspector,
         ),
         const SizedBox(height: 10),
         _StatusCard(status: status, task: task),
@@ -717,6 +830,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             canEdit: canEditFeedback,
             isBlocked: normalizedStatus == 'blocked',
             blockingMode: _isPreparingBlockedSubmission,
+            feedbackTitle: _isInspector ? 'Team Feedback' : 'Task feedback',
             onFeedbackChanged: (_) => setState(() {}),
             onCancelBlocked: _isPreparingBlockedSubmission
                 ? _cancelBlockedSubmission
@@ -728,6 +842,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             !_isPreparingBlockedSubmission) ...[
           const SizedBox(height: 12),
           _EvidenceUploadCard(
+            title: 'Task Completion Evidence',
             draftEvidence: _draftEvidence,
             isActionRunning: _isActionRunning,
             onCapture: _captureImage,
@@ -736,11 +851,63 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             onRemove: (index) => setState(() => _draftEvidence.removeAt(index)),
           ),
         ],
-        if (_evidence.isNotEmpty) ...[
+        if ((_isCrewLeader ||
+                widget.employeeProfile?.role == UserRole.fieldWorker) &&
+            task.inspectionRemarks?.isNotEmpty == true) ...[
           const SizedBox(height: 12),
-          _SubmittedEvidenceCard(
-            evidence: _evidence,
-            service: widget.taskDashboardService,
+          _InspectorFeedbackCard(remarks: task.inspectionRemarks!),
+        ],
+        for (final section in evidenceSections)
+          if (section.evidence.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _SubmittedEvidenceCard(
+              title: section.title,
+              uploaderLabel: section.uploaderLabel,
+              evidence: section.evidence,
+              service: widget.taskDashboardService,
+            ),
+          ],
+        if (canInspect) ...[
+          const SizedBox(height: 12),
+          _EvidenceUploadCard(
+            title: 'Add Inspection Evidence',
+            draftEvidence: _draftEvidence,
+            isActionRunning: _isActionRunning,
+            onCapture: _captureImage,
+            onRetryAddress: (index) =>
+                _resolveDraftAddress(_draftEvidence[index]),
+            onRemove: (index) => setState(() => _draftEvidence.removeAt(index)),
+          ),
+          const SizedBox(height: 12),
+          _InspectionRemarksCard(controller: _inspectionRemarksController),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('rework-task-button'),
+                  onPressed: canReview ? () => _reviewTask('rework') : null,
+                  icon: const Icon(Icons.replay),
+                  label: const Text('Rework'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  key: const Key('verify-task-button'),
+                  onPressed: canReview ? () => _reviewTask('verified') : null,
+                  icon: const Icon(Icons.verified_outlined),
+                  label: const Text('Verified'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    backgroundColor: const Color(0xFF087D68),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
         if (_isCrewLeader && normalizedStatus == 'in_progress') ...[
@@ -1032,6 +1199,7 @@ class _TaskCameraCapturePageState extends State<_TaskCameraCapturePage>
 
 class _EvidenceUploadCard extends StatelessWidget {
   const _EvidenceUploadCard({
+    required this.title,
     required this.draftEvidence,
     required this.isActionRunning,
     required this.onCapture,
@@ -1039,6 +1207,7 @@ class _EvidenceUploadCard extends StatelessWidget {
     required this.onRemove,
   });
 
+  final String title;
   final List<_EvidenceDraft> draftEvidence;
   final bool isActionRunning;
   final Future<void> Function() onCapture;
@@ -1053,8 +1222,8 @@ class _EvidenceUploadCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Task Completion Evidence',
+            Text(
+              title,
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 4),
@@ -1212,8 +1381,15 @@ class _EvidenceGeotagPreview extends StatelessWidget {
 }
 
 class _SubmittedEvidenceCard extends StatelessWidget {
-  const _SubmittedEvidenceCard({required this.evidence, required this.service});
+  const _SubmittedEvidenceCard({
+    required this.title,
+    required this.uploaderLabel,
+    required this.evidence,
+    required this.service,
+  });
 
+  final String title;
+  final String uploaderLabel;
   final List<TaskEvidence> evidence;
   final TaskDashboardService service;
 
@@ -1225,8 +1401,8 @@ class _SubmittedEvidenceCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Submitted Task Evidence',
+            Text(
+              title,
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
             ),
             for (var index = 0; index < evidence.length; index++)
@@ -1249,7 +1425,7 @@ class _SubmittedEvidenceCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Image ${index + 1}',
+              'Image ${index + 1} - $uploaderLabel',
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
             if (supabaseService != null)
@@ -1347,6 +1523,68 @@ class _StatusCard extends StatelessWidget {
   }
 }
 
+class _InspectorFeedbackCard extends StatelessWidget {
+  const _InspectorFeedbackCard({required this.remarks});
+
+  final String remarks;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: const Color(0xFFF0F6F3),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Inspector Feedback',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(remarks),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectionRemarksCard extends StatelessWidget {
+  const _InspectionRemarksCard({required this.controller});
+
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Inspection Remarks',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('inspection-remarks-field'),
+              controller: controller,
+              minLines: 3,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                hintText: 'Add inspection remarks (optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _BlockedCard extends StatelessWidget {
   const _BlockedCard({
     required this.task,
@@ -1354,6 +1592,7 @@ class _BlockedCard extends StatelessWidget {
     required this.canEdit,
     required this.isBlocked,
     required this.blockingMode,
+    required this.feedbackTitle,
     required this.onFeedbackChanged,
     this.onCancelBlocked,
   });
@@ -1363,6 +1602,7 @@ class _BlockedCard extends StatelessWidget {
   final bool canEdit;
   final bool isBlocked;
   final bool blockingMode;
+  final String feedbackTitle;
   final ValueChanged<String> onFeedbackChanged;
   final VoidCallback? onCancelBlocked;
 
@@ -1376,9 +1616,7 @@ class _BlockedCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isBlocked || blockingMode
-                  ? 'Reason for blocking'
-                  : 'Task feedback',
+              isBlocked || blockingMode ? 'Reason for blocking' : feedbackTitle,
               style: TextStyle(
                 color: isBlocked || blockingMode
                     ? const Color(0xFFA05A00)
@@ -1434,6 +1672,7 @@ class _TaskOverviewCard extends StatelessWidget {
     required this.crewLeaderContact,
     required this.crewLeaderName,
     required this.isFieldWorker,
+    required this.isInspector,
   });
 
   final TaskRecord task;
@@ -1442,6 +1681,7 @@ class _TaskOverviewCard extends StatelessWidget {
   final EmployeeContact? crewLeaderContact;
   final String? crewLeaderName;
   final bool isFieldWorker;
+  final bool isInspector;
 
   @override
   Widget build(BuildContext context) {
@@ -1473,7 +1713,7 @@ class _TaskOverviewCard extends StatelessWidget {
               else
                 _workerNavigationCard(context, workers),
             ],
-            if (isFieldWorker) ...[
+            if (isFieldWorker || isInspector) ...[
               const SizedBox(height: 12),
               _crewLeaderCard(),
             ],
@@ -1501,7 +1741,8 @@ class _TaskOverviewCard extends StatelessWidget {
             ListTile(
               title: Text(worker.name),
               subtitle: Text(
-                'Municipal ID: ${worker.municipalId?.isNotEmpty == true ? worker.municipalId : 'Not provided'}',
+                'Municipal ID: ${worker.municipalId?.isNotEmpty == true ? worker.municipalId : 'Not provided'}\n'
+                'Phone: ${worker.phone?.isNotEmpty == true ? worker.phone : 'Not provided'}',
               ),
               trailing: IconButton(
                 tooltip: 'View ${worker.name} details',
@@ -1715,6 +1956,7 @@ Color _statusColor(String? status) {
     case 'blocked':
       return const Color(0xFFC66A00);
     case 'submitted':
+    case 'inspection_pending':
       return const Color(0xFF7B61A8);
     case 'rework':
     case 'rejected':

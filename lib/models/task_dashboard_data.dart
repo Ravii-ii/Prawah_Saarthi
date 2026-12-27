@@ -59,6 +59,7 @@ class TaskRecord {
     this.blockedNotes,
     this.expectedUpdateDate,
     this.taskFeedback,
+    this.inspectionRemarks,
   });
 
   final String taskId;
@@ -93,6 +94,7 @@ class TaskRecord {
   final String? blockedNotes;
   final String? expectedUpdateDate;
   final String? taskFeedback;
+  final String? inspectionRemarks;
 
   factory TaskRecord.fromJson(Map<String, dynamic> row) {
     final taskId = _stringValue(row['task_id']);
@@ -133,6 +135,7 @@ class TaskRecord {
       blockedNotes: _stringValue(row['blocked_notes']),
       expectedUpdateDate: _stringValue(row['expected_update_date']),
       taskFeedback: _stringValue(row['task_feedback']),
+      inspectionRemarks: _stringValue(row['inspection_remarks']),
     );
   }
 }
@@ -249,6 +252,7 @@ class EmployeeTask {
     required this.crewLeaderName,
     required this.crewLeaderAssigned,
     required this.workerNames,
+    this.inspectorId,
     this.workerContacts = const [],
     this.crewLeaderContact,
   });
@@ -257,6 +261,7 @@ class EmployeeTask {
   final String? crewLeaderName;
   final bool crewLeaderAssigned;
   final List<String> workerNames;
+  final String? inspectorId;
   final List<EmployeeContact> workerContacts;
   final EmployeeContact? crewLeaderContact;
 }

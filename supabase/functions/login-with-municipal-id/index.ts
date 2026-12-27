@@ -221,6 +221,7 @@ Deno.serve(async (request: Request) => {
         task_id: string;
         crew_leader_assigned: boolean;
         crew_leader_name: string;
+        inspector_id: string | null;
         worker_names: string[];
         crew_leader: EmployeeContact | null;
         workers: EmployeeContact[];
@@ -232,6 +233,7 @@ Deno.serve(async (request: Request) => {
           task_id: taskId,
           crew_leader_assigned: false,
           crew_leader_name: "",
+          inspector_id: null,
           worker_names: [],
           crew_leader: null,
           workers: [],
@@ -240,11 +242,12 @@ Deno.serve(async (request: Request) => {
     );
 
     const leaderIdByTask = new Map<string, string>();
+    const inspectorIdByTask = new Map<string, string>();
     const workerIdsByTask = new Map<string, Set<string>>();
     if (authorizedTaskIds.length > 0) {
       const { data: tasks, error: tasksError } = await adminClient
         .from("tasks")
-        .select("task_id,assigned_crew_leader_id")
+        .select("task_id,assigned_crew_leader_id,assigned_inspector_id")
         .in("task_id", authorizedTaskIds);
       if (tasksError) {
         console.error(
@@ -259,7 +262,13 @@ Deno.serve(async (request: Request) => {
         const leaderId = typeof task.assigned_crew_leader_id === "string"
           ? task.assigned_crew_leader_id
           : null;
+        const inspectorId = typeof task.assigned_inspector_id === "string"
+          ? task.assigned_inspector_id
+          : null;
         if (taskId && leaderId) leaderIdByTask.set(taskId, leaderId);
+        if (taskId && inspectorId) {
+          inspectorIdByTask.set(taskId, inspectorId);
+        }
       }
 
       const { data: leaderAssignments, error: leaderAssignmentsError } =
@@ -285,6 +294,32 @@ Deno.serve(async (request: Request) => {
           : null;
         if (taskId && leaderId && !leaderIdByTask.has(taskId)) {
           leaderIdByTask.set(taskId, leaderId);
+        }
+      }
+
+      const { data: inspectorAssignments, error: inspectorAssignmentsError } =
+        await adminClient
+          .from("task_assignments")
+          .select("task_id,user_id")
+          .in("task_id", authorizedTaskIds)
+          .eq("assignment_role", "inspector");
+      if (inspectorAssignmentsError) {
+        console.error(
+          "login-with-municipal-id: task_team_inspector_lookup_failed",
+          inspectorAssignmentsError.code,
+        );
+        return unavailable("task_team_inspector_lookup_failed");
+      }
+
+      for (const assignment of inspectorAssignments ?? []) {
+        const taskId = typeof assignment.task_id === "string"
+          ? assignment.task_id
+          : null;
+        const inspectorId = typeof assignment.user_id === "string"
+          ? assignment.user_id
+          : null;
+        if (taskId && inspectorId && !inspectorIdByTask.has(taskId)) {
+          inspectorIdByTask.set(taskId, inspectorId);
         }
       }
     }
@@ -362,8 +397,12 @@ Deno.serve(async (request: Request) => {
       const leader = leaderId ? contactById.get(leaderId) ?? null : null;
       team.crew_leader_assigned = leaderId != null;
       team.crew_leader_name = leader?.name ?? "";
+      team.inspector_id = inspectorIdByTask.get(team.task_id) ?? null;
       team.crew_leader = leader
-        ? { ...leader, phone: role === "worker" ? leader.phone : "" }
+        ? {
+          ...leader,
+          phone: role === "worker" || role === "inspector" ? leader.phone : "",
+        }
         : null;
       team.workers = [
         ...(workerIdsByTask.get(team.task_id) ?? new Set<string>()),
@@ -372,7 +411,9 @@ Deno.serve(async (request: Request) => {
         .filter((contact): contact is EmployeeContact => contact != null)
         .map((contact) => ({
           ...contact,
-          phone: role === "crew_leader" ? contact.phone : "",
+          phone: role === "crew_leader" || role === "inspector"
+            ? contact.phone
+            : "",
         }));
       team.worker_names = team.workers.map((worker) => worker.name);
     }
@@ -416,23 +457,28 @@ Deno.serve(async (request: Request) => {
     }
 
     const role = supportedRole(profile.role);
-    if (role !== "crew_leader") {
+    const isCrewLeaderTransition = role === "crew_leader" &&
+      ["in_progress", "blocked", "submitted"].includes(transition);
+    const isInspectorTransition = role === "inspector" &&
+      ["rework", "verified"].includes(transition);
+    if (!isCrewLeaderTransition && !isInspectorTransition) {
       return jsonResponse(403, {
-        error: "Only the assigned Crew Leader can change task execution.",
+        error: "This role cannot perform the requested task transition.",
       });
     }
 
     const profileId = String(profile.id);
+    const assignmentRole = role === "crew_leader" ? "crew_leader" : "inspector";
     const { data: assignment, error: assignmentError } = await adminClient
       .from("task_assignments")
       .select("task_id")
       .eq("task_id", taskId)
       .eq("user_id", profileId)
-      .eq("assignment_role", "crew_leader")
+      .eq("assignment_role", assignmentRole)
       .maybeSingle();
     if (assignmentError || !assignment) {
       return jsonResponse(403, {
-        error: "The authenticated user is not assigned as Crew Leader.",
+        error: "The authenticated user is not assigned to this task.",
       });
     }
 
@@ -444,13 +490,16 @@ Deno.serve(async (request: Request) => {
     if (taskError || !task) {
       return jsonResponse(404, { error: "Task is unavailable." });
     }
+    const assignedProfileId = role === "crew_leader"
+      ? task.assigned_crew_leader_id
+      : task.assigned_inspector_id;
     if (
-      typeof task.assigned_crew_leader_id === "string" &&
-      task.assigned_crew_leader_id &&
-      task.assigned_crew_leader_id !== profileId
+      typeof assignedProfileId === "string" &&
+      assignedProfileId &&
+      assignedProfileId !== profileId
     ) {
       return jsonResponse(403, {
-        error: "The authenticated user is not the assigned Crew Leader.",
+        error: "The authenticated user is not the assigned task reviewer.",
       });
     }
 
@@ -459,8 +508,15 @@ Deno.serve(async (request: Request) => {
         ? task.status.trim().toLowerCase().replace(/[\s-]+/g, "_")
         : "";
     const now = new Date().toISOString();
+    const targetStatus = transition === "submitted"
+      ? "inspection_pending"
+      : transition === "rework"
+      ? "pending"
+      : transition === "verified"
+      ? "completed"
+      : transition;
     let updates: Record<string, unknown> = {
-      status: transition,
+      status: targetStatus,
       updated_at: now,
     };
     const details =
@@ -473,6 +529,7 @@ Deno.serve(async (request: Request) => {
         previousStatus !== "created" &&
         previousStatus !== "assigned" &&
         previousStatus !== "accepted" &&
+        previousStatus !== "pending" &&
         previousStatus !== "blocked"
       ) {
         return jsonResponse(409, {
@@ -565,15 +622,72 @@ Deno.serve(async (request: Request) => {
         task_feedback:
           typeof details.feedback === "string" ? details.feedback.trim() : null,
       };
+    } else if (isInspectorTransition) {
+      if (
+        previousStatus !== "inspection_pending" &&
+        previousStatus !== "submitted"
+      ) {
+        return jsonResponse(409, {
+          error: "Only a submitted task can be inspected.",
+        });
+      }
+
+      const evidence = details.evidence === undefined
+        ? []
+        : details.evidence;
+      if (!Array.isArray(evidence) || evidence.length > 3) {
+        return jsonResponse(400, {
+          error: "Inspection evidence must contain at most 3 images.",
+        });
+      }
+      for (const item of evidence) {
+        if (
+          typeof item !== "object" ||
+          item === null ||
+          typeof (item as Record<string, unknown>).image_storage_path !== "string" ||
+          typeof (item as Record<string, unknown>).latitude !== "number" ||
+          typeof (item as Record<string, unknown>).longitude !== "number" ||
+          typeof (item as Record<string, unknown>).captured_at !== "string" ||
+          typeof (item as Record<string, unknown>).captured_address !== "string"
+        ) {
+          return jsonResponse(400, {
+            error: "Every inspection image requires storage path and GPS metadata.",
+          });
+        }
+        const row = item as Record<string, unknown>;
+        const storagePath = row.image_storage_path as string;
+        const latitude = row.latitude as number;
+        const longitude = row.longitude as number;
+        if (
+          !storagePath.startsWith(`${taskId}/`) ||
+          !(row.captured_address as string).trim() ||
+          !Number.isFinite(latitude) ||
+          latitude < -90 ||
+          latitude > 90 ||
+          !Number.isFinite(longitude) ||
+          longitude < -180 ||
+          longitude > 180
+        ) {
+          return jsonResponse(400, {
+            error: "Inspection evidence must belong to this task and include valid GPS coordinates.",
+          });
+        }
+      }
+      updates = {
+        ...updates,
+        inspection_remarks:
+          typeof details.remarks === "string" ? details.remarks.trim() : null,
+      };
     } else {
       return jsonResponse(400, {
-        error: "Unsupported Crew Leader task transition.",
+        error: "Unsupported task transition.",
       });
     }
 
     let evidenceRows: Record<string, unknown>[] = [];
-    if (transition === "submitted") {
-      evidenceRows = (details.evidence as unknown[]).map((item) => {
+    if (transition === "submitted" || isInspectorTransition) {
+      const evidence = Array.isArray(details.evidence) ? details.evidence : [];
+      evidenceRows = evidence.map((item) => {
         const evidence = item as Record<string, unknown>;
         return {
           task_id: taskId,
@@ -585,17 +699,46 @@ Deno.serve(async (request: Request) => {
           uploaded_by: profileId,
         };
       });
-      const { error: evidenceError } = await adminClient
-        .from("task_evidence")
-        .insert(evidenceRows);
-      if (evidenceError) {
-        console.error(
-          "login-with-municipal-id: task_evidence_insert_failed",
-          evidenceError.code,
-        );
-        return unavailable("task_evidence_insert_failed");
+      if (evidenceRows.length > 0) {
+        const { error: evidenceError } = await adminClient
+          .from("task_evidence")
+          .insert(evidenceRows);
+        if (evidenceError) {
+          console.error(
+            "login-with-municipal-id: task_evidence_insert_failed",
+            evidenceError.code,
+          );
+          return unavailable("task_evidence_insert_failed");
+        }
       }
     }
+
+    const cleanupEvidence = async () => {
+      if (evidenceRows.length === 0) return;
+      const paths = evidenceRows.map(
+        (evidence) => evidence.image_storage_path as string,
+      );
+      const { error: rowsCleanupError } = await adminClient
+        .from("task_evidence")
+        .delete()
+        .eq("task_id", taskId)
+        .in("image_storage_path", paths);
+      if (rowsCleanupError) {
+        console.error(
+          "login-with-municipal-id: task_evidence_cleanup_failed",
+          rowsCleanupError.code,
+        );
+      }
+      const { error: filesCleanupError } = await adminClient.storage
+        .from("task-evidence")
+        .remove(paths);
+      if (filesCleanupError) {
+        console.error(
+          "login-with-municipal-id: task_evidence_file_cleanup_failed",
+          filesCleanupError.message,
+        );
+      }
+    };
 
     const { data: updatedTask, error: updateError } = await adminClient
       .from("tasks")
@@ -605,36 +748,65 @@ Deno.serve(async (request: Request) => {
       .select("*")
       .maybeSingle();
     if (updateError || !updatedTask) {
-      if (evidenceRows.length > 0) {
-        const paths = evidenceRows.map(
-          (evidence) => evidence.image_storage_path,
-        );
-        await adminClient
-          .from("task_evidence")
-          .delete()
-          .eq("task_id", taskId)
-          .in("image_storage_path", paths);
-      }
+      await cleanupEvidence();
       return jsonResponse(409, {
         error: "Task status changed concurrently or is unavailable.",
       });
     }
 
-    await adminClient.from("task_status_history").insert({
+    const { error: historyError } = await adminClient
+      .from("task_status_history")
+      .insert({
       task_id: taskId,
       previous_status: task.status,
-      new_status: transition,
+      new_status: targetStatus,
       changed_by: profileId,
       changed_at: now,
       reason:
         typeof details.blocked_reason === "string"
           ? details.blocked_reason
+          : typeof details.remarks === "string" && transition === "rework"
+          ? details.remarks.trim()
           : null,
       notes:
         typeof details.blocked_notes === "string"
           ? details.blocked_notes
+          : typeof details.remarks === "string"
+          ? details.remarks.trim()
           : null,
-    });
+      });
+    if (historyError) {
+      console.error(
+        "login-with-municipal-id: task_status_history_insert_failed",
+        historyError.code,
+      );
+      const rollbackUpdates: Record<string, unknown> = {
+        status: task.status,
+        updated_at: task.updated_at,
+      };
+      const originalTask = task as Record<string, unknown>;
+      for (const column of Object.keys(updates)) {
+        if (column !== "status" && column !== "updated_at") {
+          rollbackUpdates[column] = originalTask[column] ?? null;
+        }
+      }
+      const { data: rolledBackTask, error: rollbackError } = await adminClient
+        .from("tasks")
+        .update(rollbackUpdates)
+        .eq("task_id", taskId)
+        .eq("status", targetStatus)
+        .eq("updated_at", now)
+        .select("task_id")
+        .maybeSingle();
+      if (rollbackError || !rolledBackTask) {
+        console.error(
+          "login-with-municipal-id: task_status_rollback_failed",
+          rollbackError?.code ?? "task_not_restored",
+        );
+      }
+      await cleanupEvidence();
+      return unavailable("task_status_history_insert_failed");
+    }
 
     return jsonResponse(200, { task: updatedTask });
   }

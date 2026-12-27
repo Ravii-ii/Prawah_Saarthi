@@ -146,6 +146,11 @@ void main() {
   });
 
   testWidgets('worker sees assigned task and crew leader', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final authenticationService = _FakeAuthenticationService(
       roleClaim: 'worker',
     );
@@ -169,9 +174,13 @@ void main() {
               dueDate: '2026-12-29',
               status: 'Blocked',
               assignedCrewLeaderId: 'leader-1',
+              assignedInspectorId: 'inspector-9',
+              inspectionRemarks:
+                  'Inspector asked the team to recheck the drain.',
             ),
             crewLeaderName: 'Ravi Singh',
             crewLeaderAssigned: true,
+            inspectorId: 'inspector-9',
             workerNames: ['Mina Patel'],
             workerContacts: [
               EmployeeContact(
@@ -244,6 +253,11 @@ void main() {
       find.text('Remove accumulated debris from the drain.'),
       findsOneWidget,
     );
+    expect(find.text('Inspector Feedback'), findsOneWidget);
+    expect(
+      find.text('Inspector asked the team to recheck the drain.'),
+      findsOneWidget,
+    );
     expect(find.textContaining('Mina Patel'), findsOneWidget);
     expect(find.text('WRK-021'), findsOneWidget);
     expect(find.text('+91 90000 00001'), findsOneWidget);
@@ -311,9 +325,93 @@ void main() {
     await authenticationService.dispose();
   });
 
+  testWidgets('inspector sees crew leader and inspection actions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: 'inspector',
+    );
+    final service = _FakeTaskDashboardService(
+      const EmployeeDashboardData(
+        role: UserRole.inspector,
+        firstName: 'Neha',
+        lastName: 'Verma',
+        tasks: [
+          EmployeeTask(
+            task: TaskRecord(
+              taskId: 'TASK-INSPECT',
+              title: 'Drainage Cleaning',
+              address: 'Sector 5, Dehradun',
+              status: 'submitted',
+              taskFeedback: 'Crew members cleared the drainage line.',
+            ),
+            crewLeaderName: 'Ravi Singh',
+            crewLeaderAssigned: true,
+            workerNames: ['Mina Patel'],
+            workerContacts: [
+              EmployeeContact(
+                name: 'Mina Patel',
+                municipalId: 'WRK-021',
+                phone: '+91 90000 00021',
+              ),
+            ],
+            crewLeaderContact: EmployeeContact(
+              name: 'Ravi Singh',
+              municipalId: 'CL-001',
+              phone: '+91 90000 00001',
+            ),
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: service,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Crew leader: Ravi Singh'), findsOneWidget);
+    expect(find.text('Status: Inspection Pending'), findsOneWidget);
+    await tester.ensureVisible(find.text('View Details'));
+    await tester.tap(find.text('View Details'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Inspection Pending'), findsOneWidget);
+    expect(find.text('Crew Leader'), findsOneWidget);
+    expect(find.text('Ravi Singh'), findsOneWidget);
+    expect(find.text('Task feedback'), findsNothing);
+    expect(find.text('Team Feedback'), findsOneWidget);
+    expect(find.text('Add Inspection Evidence'), findsOneWidget);
+    expect(find.text('+91 90000 00001'), findsOneWidget);
+    await tester.tap(find.text('Assigned field workers'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Phone: +91 90000 00021'), findsOneWidget);
+    expect(find.byKey(const Key('inspection-remarks-field')), findsOneWidget);
+    expect(find.byKey(const Key('rework-task-button')), findsOneWidget);
+    expect(find.byKey(const Key('verify-task-button')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
+  });
+
   testWidgets('crew leader can view assigned worker contact details', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final service = _FakeTaskDashboardService(
       const EmployeeDashboardData(
         role: UserRole.crewLeader,
@@ -325,9 +423,11 @@ void main() {
               taskId: 'TASK-DETAIL',
               title: 'Inspect drain',
               status: 'created',
+              inspectionRemarks: 'Recheck the debris beside the inlet.',
             ),
             crewLeaderName: 'Ravi Singh',
             crewLeaderAssigned: true,
+            inspectorId: 'inspector-9',
             workerNames: ['Mina Patel'],
             workerContacts: [
               EmployeeContact(
@@ -365,6 +465,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('Inspector Feedback'), findsOneWidget);
+    expect(find.text('Recheck the debris beside the inlet.'), findsOneWidget);
     await tester.tap(find.text('Assigned field workers'));
     await tester.pumpAndSettle();
     expect(find.text('Mina Patel'), findsOneWidget);
@@ -424,10 +526,7 @@ void main() {
       find.textContaining('Camera photos include GPS coordinates'),
       findsNothing,
     );
-    expect(
-      find.textContaining('sent to OpenStreetMap'),
-      findsNothing,
-    );
+    expect(find.textContaining('sent to OpenStreetMap'), findsNothing);
     await tester.tap(find.text('Mark as Blocked'));
     await tester.pumpAndSettle();
     expect(find.text('Reason for blocking'), findsOneWidget);

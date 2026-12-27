@@ -22,7 +22,8 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
       'assigned_crew_leader_id,assigned_inspector_id,instructions,'
       'task_template_id,template_version,rejection_reason,cancellation_reason,'
       'created_at,updated_at,version,submitted_at,submitted_by,'
-      'blocked_reason,blocked_notes,expected_update_date,task_feedback';
+      'blocked_reason,blocked_notes,expected_update_date,task_feedback,'
+      'inspection_remarks';
   static const _evidenceBucket = 'task-evidence';
 
   final SupabaseClient _client;
@@ -91,6 +92,7 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
           crewLeaderAssigned:
               teamDetails[task.taskId]?.crewLeaderAssigned ?? false,
           crewLeaderName: teamDetails[task.taskId]?.crewLeaderName,
+          inspectorId: teamDetails[task.taskId]?.inspectorId,
           workerNames: teamDetails[task.taskId]?.workerNames ?? const [],
           workerContacts: teamDetails[task.taskId]?.workerContacts ?? const [],
           crewLeaderContact: teamDetails[task.taskId]?.crewLeaderContact,
@@ -126,6 +128,7 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
       detailsByTask[taskId] = _TaskTeamDetails(
         crewLeaderAssigned: item['crew_leader_assigned'] == true,
         crewLeaderName: _stringValue(item['crew_leader_name']),
+        inspectorId: _stringValue(item['inspector_id']),
         workerNames: rawWorkerNames is List
             ? rawWorkerNames.whereType<String>().toList()
             : const [],
@@ -251,6 +254,39 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
       throw ArgumentError('Task completion requires 1 to 3 images.');
     }
 
+    final uploadedEvidence = await _uploadEvidence(taskId, evidence);
+    final details = <String, Object?>{'evidence': uploadedEvidence};
+    if (feedback != null) details['feedback'] = feedback;
+    await transitionTask(taskId: taskId, action: 'submitted', details: details);
+  }
+
+  Future<TaskRecord> reviewTaskWithEvidence({
+    required String taskId,
+    required String action,
+    required List<TaskEvidenceUpload> evidence,
+    required String remarks,
+  }) async {
+    if (action != 'rework' && action != 'verified') {
+      throw ArgumentError.value(action, 'action', 'Unsupported review action.');
+    }
+    if (evidence.length > 3) {
+      throw ArgumentError('A maximum of 3 inspection images is allowed.');
+    }
+
+    return transitionTask(
+      taskId: taskId,
+      action: action,
+      details: {
+        'evidence': await _uploadEvidence(taskId, evidence),
+        'remarks': remarks.trim(),
+      },
+    );
+  }
+
+  Future<List<Map<String, Object?>>> _uploadEvidence(
+    String taskId,
+    List<TaskEvidenceUpload> evidence,
+  ) async {
     final uploadedEvidence = <Map<String, Object?>>[];
     for (var index = 0; index < evidence.length; index++) {
       final item = evidence[index];
@@ -276,9 +312,7 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
       });
     }
 
-    final details = <String, Object?>{'evidence': uploadedEvidence};
-    if (feedback != null) details['feedback'] = feedback;
-    await transitionTask(taskId: taskId, action: 'submitted', details: details);
+    return uploadedEvidence;
   }
 }
 
@@ -286,6 +320,7 @@ class _TaskTeamDetails {
   const _TaskTeamDetails({
     this.crewLeaderAssigned = false,
     this.crewLeaderName,
+    this.inspectorId,
     this.workerNames = const [],
     this.workerContacts = const [],
     this.crewLeaderContact,
@@ -293,6 +328,7 @@ class _TaskTeamDetails {
 
   final bool crewLeaderAssigned;
   final String? crewLeaderName;
+  final String? inspectorId;
   final List<String> workerNames;
   final List<EmployeeContact> workerContacts;
   final EmployeeContact? crewLeaderContact;
