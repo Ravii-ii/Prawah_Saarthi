@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/task_dashboard_data.dart';
+import '../models/supervisor_dashboard_data.dart';
 import '../models/user_role.dart';
 import '../services/authentication_service.dart';
+import '../services/supervisor_dashboard_service.dart';
 import '../services/task_dashboard_service.dart';
 import 'login_page.dart';
+import 'supervisor_dashboard_page.dart';
 import 'task_details_page.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -14,10 +17,12 @@ class DashboardPage extends StatefulWidget {
     super.key,
     required this.authenticationService,
     this.taskDashboardService,
+    this.supervisorDashboardService,
   });
 
   final AuthenticationService authenticationService;
   final TaskDashboardService? taskDashboardService;
+  final SupervisorDashboardService? supervisorDashboardService;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -36,6 +41,7 @@ class _DashboardPageState extends State<DashboardPage> {
   String? _tasksError;
   EmployeeProfile? _employeeProfile;
   EmployeeDashboardData? _dashboardData;
+  SupervisorDashboardSnapshot? _supervisorDashboard;
 
   UserRole? get _role => _employeeProfile?.role;
 
@@ -74,6 +80,7 @@ class _DashboardPageState extends State<DashboardPage> {
       _tasksError = null;
       _employeeProfile = null;
       _dashboardData = null;
+      _supervisorDashboard = null;
     });
 
     late final EmployeeProfile profile;
@@ -94,6 +101,33 @@ class _DashboardPageState extends State<DashboardPage> {
       return;
     }
 
+    if (profile.role == UserRole.supervisor) {
+      final supervisorService = widget.supervisorDashboardService;
+      if (supervisorService == null) {
+        if (!mounted || requestVersion != _dashboardRequestVersion) return;
+        setState(() {
+          _tasksError = 'Supervisor dashboard service is not configured.';
+          _isTasksLoading = false;
+        });
+        return;
+      }
+      try {
+        final dashboard = await supervisorService.loadDashboard().timeout(
+          const Duration(seconds: 30),
+        );
+        if (!mounted || requestVersion != _dashboardRequestVersion) return;
+        setState(() {
+          _supervisorDashboard = dashboard;
+          _isTasksLoading = false;
+        });
+      } on Exception catch (error, stackTrace) {
+        _handleTasksLoadFailure(error, stackTrace, requestVersion);
+      } on StateError catch (error, stackTrace) {
+        _handleTasksLoadFailure(error, stackTrace, requestVersion);
+      }
+      return;
+    }
+
     try {
       final tasks = await service
           .loadAssignedTasks(profile)
@@ -106,6 +140,37 @@ class _DashboardPageState extends State<DashboardPage> {
           lastName: profile.lastName,
           tasks: tasks,
         );
+        _isTasksLoading = false;
+      });
+    } on Exception catch (error, stackTrace) {
+      _handleTasksLoadFailure(error, stackTrace, requestVersion);
+    } on StateError catch (error, stackTrace) {
+      _handleTasksLoadFailure(error, stackTrace, requestVersion);
+    }
+  }
+
+  Future<void> _refreshSupervisorDashboard() async {
+    final service = widget.supervisorDashboardService;
+    if (service == null) {
+      if (!mounted) return;
+      setState(() {
+        _tasksError = 'Supervisor dashboard service is not configured.';
+      });
+      return;
+    }
+
+    final requestVersion = ++_dashboardRequestVersion;
+    setState(() {
+      _isTasksLoading = true;
+      _tasksError = null;
+    });
+    try {
+      final dashboard = await service.loadDashboard().timeout(
+        const Duration(seconds: 30),
+      );
+      if (!mounted || requestVersion != _dashboardRequestVersion) return;
+      setState(() {
+        _supervisorDashboard = dashboard;
         _isTasksLoading = false;
       });
     } on Exception catch (error, stackTrace) {
@@ -141,16 +206,21 @@ class _DashboardPageState extends State<DashboardPage> {
     StackTrace stackTrace,
     int requestVersion,
   ) {
+    final isSupervisor = _role == UserRole.supervisor;
     FlutterError.reportError(
       FlutterErrorDetails(
         exception: error,
         stack: stackTrace,
-        library: 'employee task assignments',
+        library: isSupervisor
+            ? 'supervisor dashboard data'
+            : 'employee task assignments',
       ),
     );
     if (!mounted || requestVersion != _dashboardRequestVersion) return;
     setState(() {
-      _tasksError = 'Unable to load assigned tasks. $error';
+      _tasksError = isSupervisor
+          ? 'Unable to load supervisor dashboard data. $error'
+          : 'Unable to load assigned tasks. $error';
       _isTasksLoading = false;
     });
   }
@@ -216,6 +286,7 @@ class _DashboardPageState extends State<DashboardPage> {
         builder: (_) => LoginPage(
           authenticationService: widget.authenticationService,
           taskDashboardService: widget.taskDashboardService,
+          supervisorDashboardService: widget.supervisorDashboardService,
         ),
       ),
       (_) => false,
@@ -239,6 +310,36 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final role = _role;
+
+    if (_isProfileLoading && _employeeProfile == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Prawah Saarthi')),
+        body: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 16),
+              Text('Loading your account...'),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (role == UserRole.supervisor) {
+      return SupervisorDashboardPage(
+        profile: _employeeProfile!,
+        dashboard: _supervisorDashboard,
+        isLoading: _isTasksLoading,
+        error: _tasksError,
+        isSigningOut: _isSigningOut,
+        signOutError: _errorMessage,
+        onRetry: _refreshSupervisorDashboard,
+        onSignOut: _signOut,
+        service: widget.supervisorDashboardService,
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(

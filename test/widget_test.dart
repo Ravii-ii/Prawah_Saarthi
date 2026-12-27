@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:internet_connection_checker_plus/internet_connection_checker_plus.dart';
 import 'package:prawah_sarthi/models/task_dashboard_data.dart';
+import 'package:prawah_sarthi/models/supervisor_dashboard_data.dart';
 import 'package:prawah_sarthi/screens/dashboard_page.dart';
 import 'package:prawah_sarthi/screens/task_details_page.dart';
 import 'package:prawah_sarthi/screens/login_page.dart';
 import 'package:prawah_sarthi/services/authentication_service.dart';
 import 'package:prawah_sarthi/models/user_role.dart';
 import 'package:prawah_sarthi/services/task_dashboard_service.dart';
+import 'package:prawah_sarthi/services/supervisor_dashboard_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthApiException;
 
 void main() {
@@ -265,6 +267,173 @@ void main() {
     expect(find.text('Task Information'), findsNothing);
     expect(find.text('Task Status & Timeline'), findsNothing);
     expect(find.text('Start Task'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
+  });
+
+  testWidgets('supervisor dashboard shows live task and workforce views', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: 'supervisor',
+    );
+    final taskService = _FakeTaskDashboardService(
+      const EmployeeDashboardData(
+        role: UserRole.supervisor,
+        firstName: 'Asha',
+        lastName: 'Sharma',
+        tasks: [],
+      ),
+      pendingProfile: Completer<EmployeeProfile>(),
+    );
+    final workforce = [
+      const SupervisorPerson(
+        id: 'worker-1',
+        firstName: 'Mina',
+        lastName: 'Patel',
+        municipalId: 'WRK-021',
+        role: UserRole.fieldWorker,
+        access: true,
+        phone: '+91 90000 00021',
+      ),
+      const SupervisorPerson(
+        id: 'leader-1',
+        firstName: 'Ravi',
+        lastName: 'Singh',
+        municipalId: 'CL-001',
+        role: UserRole.crewLeader,
+        access: true,
+      ),
+    ];
+    final snapshot = SupervisorDashboardSnapshot(
+      tasks: const [
+        TaskRecord(
+          taskId: 'TASK-NEW',
+          title: 'Unassigned street repair',
+          address: '12 Main Road',
+          status: 'created',
+          createdAt: '2026-12-28T09:00:00Z',
+        ),
+        TaskRecord(
+          taskId: 'TASK-BLOCKED',
+          title: 'Clear blocked drain',
+          address: '14 Main Road',
+          status: 'blocked',
+          assignedCrewLeaderId: 'leader-1',
+          createdAt: '2026-12-27T09:00:00Z',
+        ),
+      ],
+      workforce: workforce,
+      assignments: const [
+        SupervisorAssignment(
+          taskId: 'TASK-BLOCKED',
+          userId: 'worker-1',
+          role: 'worker',
+        ),
+        SupervisorAssignment(
+          taskId: 'TASK-BLOCKED',
+          userId: 'leader-1',
+          role: 'crew_leader',
+        ),
+      ],
+    );
+    final supervisorService = _FakeSupervisorDashboardService(snapshot);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+          supervisorDashboardService: supervisorService,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Loading your account...'), findsOneWidget);
+    expect(find.text('Work Summary'), findsNothing);
+    taskService.pendingProfile!.complete(
+      const EmployeeProfile(
+        userId: 'test-user-id',
+        role: UserRole.supervisor,
+        firstName: 'Asha',
+        lastName: 'Sharma',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Supervisor Dashboard · Home'), findsOneWidget);
+    expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
+    expect(find.text('Awaiting assignment'), findsOneWidget);
+    expect(find.text('Unassigned street repair'), findsOneWidget);
+    expect(taskService.dashboardLoadCount, 0);
+
+    await tester.tap(find.text('Tasks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Blocked'), findsWidgets);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Blocked'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear blocked drain'), findsOneWidget);
+    expect(find.text('Unassigned street repair'), findsNothing);
+
+    await tester.tap(find.text('Workforce'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mina Patel'), findsOneWidget);
+    expect(find.text('+91 90000 00021'), findsOneWidget);
+    expect(find.text('Available · 1 active task'), findsNothing);
+    expect(find.text('Busy · 1 active task'), findsWidgets);
+
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create Task'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('create-task-title')),
+        matching: find.byType(TextFormField),
+      ),
+      'Repair damaged sidewalk',
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('create-task-department')),
+        matching: find.byType(TextFormField),
+      ),
+      'Public Works',
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('create-task-service-type')),
+        matching: find.byType(TextFormField),
+      ),
+      'Road Maintenance',
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('create-task-task-type')),
+        matching: find.byType(TextFormField),
+      ),
+      'Sidewalk Repair',
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('create-task-address')),
+        matching: find.byType(TextFormField),
+      ),
+      '22 Main Road',
+    );
+    await tester.ensureVisible(find.byKey(const Key('create-task-submit')));
+    await tester.tap(find.byKey(const Key('create-task-submit')));
+    await tester.pumpAndSettle();
+
+    expect(supervisorService.lastCreatedTask?.title, 'Repair damaged sidewalk');
+    expect(find.text('Repair damaged sidewalk'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
@@ -793,12 +962,14 @@ class _FakeTaskDashboardService implements TaskDashboardService {
   _FakeTaskDashboardService(
     this.dashboard, {
     this.pendingTasks,
+    this.pendingProfile,
     this.profileError,
     this.taskError,
   });
 
   final EmployeeDashboardData dashboard;
   final Completer<List<EmployeeTask>>? pendingTasks;
+  final Completer<EmployeeProfile>? pendingProfile;
   final Object? profileError;
   final Object? taskError;
   String? requestedTaskId;
@@ -807,6 +978,7 @@ class _FakeTaskDashboardService implements TaskDashboardService {
   @override
   Future<EmployeeProfile> loadEmployeeProfile() async {
     if (profileError != null) throw profileError!;
+    if (pendingProfile != null) return pendingProfile!.future;
     return EmployeeProfile(
       userId: 'test-user-id',
       role: dashboard.role,
@@ -828,5 +1000,70 @@ class _FakeTaskDashboardService implements TaskDashboardService {
     return dashboard.tasks
         .firstWhere((entry) => entry.task.taskId == taskId)
         .task;
+  }
+}
+
+class _FakeSupervisorDashboardService implements SupervisorDashboardService {
+  _FakeSupervisorDashboardService(this.snapshot);
+
+  SupervisorDashboardSnapshot snapshot;
+  TaskRecord? lastCreatedTask;
+
+  @override
+  Future<String> createEvidenceSignedUrl(String storagePath) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<SupervisorDashboardSnapshot> loadDashboard() async => snapshot;
+
+  @override
+  Future<TaskRecord> createTask({
+    required String title,
+    required String department,
+    required String serviceType,
+    required String taskType,
+    required String address,
+    required String priority,
+    String? description,
+    String? dueDate,
+    String? instructions,
+  }) async {
+    final task = TaskRecord(
+      taskId: 'TASK-CREATED-${snapshot.tasks.length}',
+      title: title,
+      department: department,
+      serviceType: serviceType,
+      taskType: taskType,
+      address: address,
+      priority: priority,
+      description: description,
+      instructions: instructions,
+      dueDate: dueDate,
+      status: 'created',
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    lastCreatedTask = task;
+    snapshot = SupervisorDashboardSnapshot(
+      tasks: [...snapshot.tasks, task],
+      workforce: snapshot.workforce,
+      assignments: snapshot.assignments,
+    );
+    return task;
+  }
+
+  @override
+  Future<SupervisorTaskDetails> loadTaskDetails(String taskId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> saveAssignments({
+    required String taskId,
+    required List<String> workerIds,
+    required String? crewLeaderId,
+    required String? inspectorId,
+  }) async {
+    throw UnimplementedError();
   }
 }

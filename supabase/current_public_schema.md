@@ -187,3 +187,17 @@ Triggers:
 No views were found in `public`. Supabase-managed schemas are present separately
 (`auth`, `storage`, `realtime`, `extensions`, `graphql`, `graphql_public`,
 `pgbouncer`, `supabase_migrations`, and `vault`).
+
+## Supervisor dashboard schema additions
+
+Migration `20261227140000_supervisor_assignment_audit.sql` was applied to the
+linked production project after the catalog snapshot above. It adds the
+`public.task_assignment_history` audit table and the
+`public.supervisor_update_task_assignments` service-role-only function, plus
+supervisor read policies for task evidence, task status history, and task
+evidence storage.
+
+Migration `20261228000000_supervisor_create_task.sql` adds the service-role-only
+`public.supervisor_create_task` function. It creates a task and its initial
+status-history entry atomically. This migration has been applied to the linked
+production project.

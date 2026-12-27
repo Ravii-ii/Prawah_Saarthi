@@ -6,6 +6,7 @@ import 'package:internet_connection_checker_plus/internet_connection_checker_plu
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/authentication_service.dart';
+import '../services/supervisor_dashboard_service.dart';
 import '../services/task_dashboard_service.dart';
 import 'dashboard_page.dart';
 
@@ -14,11 +15,13 @@ class LoginPage extends StatefulWidget {
     super.key,
     this.authenticationService,
     this.taskDashboardService,
+    this.supervisorDashboardService,
     InternetConnection? internetConnection,
   }) : _internetConnection = internetConnection ?? InternetConnection();
 
   final AuthenticationService? authenticationService;
   final TaskDashboardService? taskDashboardService;
+  final SupervisorDashboardService? supervisorDashboardService;
   final InternetConnection _internetConnection;
 
   @override
@@ -147,6 +150,7 @@ class _LoginPageState extends State<LoginPage> {
           builder: (_) => DashboardPage(
             authenticationService: authenticationService,
             taskDashboardService: widget.taskDashboardService,
+            supervisorDashboardService: widget.supervisorDashboardService,
           ),
         ),
       );

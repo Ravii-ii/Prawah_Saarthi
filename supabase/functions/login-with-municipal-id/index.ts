@@ -1,4 +1,7 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  createClient,
+  type SupabaseClient,
+} from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -46,11 +49,67 @@ function supportedRole(value: unknown): string | null {
   }
 }
 
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    .test(value);
+}
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed) &&
+    new Date(parsed).toISOString().slice(0, 10) === value;
+}
+
 type EmployeeContact = {
   name: string;
   municipal_id: string;
   phone: string;
 };
+
+type SupervisorAuthorization =
+  | { profileId: string }
+  | { response: Response };
+
+async function requireSupervisor(
+  request: Request,
+  authClient: SupabaseClient,
+  adminClient: SupabaseClient,
+): Promise<SupervisorAuthorization> {
+  const authorization = request.headers.get("Authorization");
+  const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!accessToken) {
+    return { response: jsonResponse(401, { error: "Authentication is required." }) };
+  }
+
+  const { data: authData, error: authError } = await authClient.auth.getUser(
+    accessToken,
+  );
+  if (authError || !authData.user?.email) {
+    return { response: jsonResponse(401, { error: "Authentication is required." }) };
+  }
+
+  const { data: profile, error: profileError } = await adminClient
+    .from("users")
+    .select("id,role,access")
+    .eq("email", authData.user.email)
+    .maybeSingle();
+  if (profileError) {
+    console.error(
+      "login-with-municipal-id: supervisor_profile_lookup_failed",
+      profileError.code,
+    );
+    return { response: unavailable("supervisor_profile_lookup_failed") };
+  }
+  if (!profile || supportedRole(profile.role) !== "supervisor" || !profile.access) {
+    return {
+      response: jsonResponse(403, {
+        error: "Only active supervisors can use supervisor tools.",
+      }),
+    };
+  }
+  return { profileId: String(profile.id) };
+}
 
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") {
@@ -88,6 +147,332 @@ Deno.serve(async (request: Request) => {
   const authClient = createClient(supabaseUrl, publishableKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+
+  if (
+    "action" in body &&
+    (body.action === "supervisor_dashboard" ||
+      body.action === "supervisor_task_details" ||
+      body.action === "supervisor_create_task" ||
+      body.action === "supervisor_save_assignments")
+  ) {
+    const supervisorAuth = await requireSupervisor(
+      request,
+      authClient,
+      adminClient,
+    );
+    if ("response" in supervisorAuth) return supervisorAuth.response;
+
+    if (body.action === "supervisor_dashboard") {
+      const tasks: Record<string, unknown>[] = [];
+      const assignments: Record<string, unknown>[] = [];
+      const workforce: Record<string, unknown>[] = [];
+      const pageSize = 500;
+
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await adminClient
+          .from("tasks")
+          .select("*")
+          .order("updated_at", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (error) {
+          console.error(
+            "login-with-municipal-id: supervisor_tasks_lookup_failed",
+            error.code,
+          );
+          return unavailable("supervisor_tasks_lookup_failed");
+        }
+        tasks.push(...(data ?? []));
+        if ((data?.length ?? 0) < pageSize) break;
+      }
+
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await adminClient
+          .from("task_assignments")
+          .select("task_id,user_id,assignment_role,assigned_at")
+          .order("assigned_at", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (error) {
+          console.error(
+            "login-with-municipal-id: supervisor_assignments_lookup_failed",
+            error.code,
+          );
+          return unavailable("supervisor_assignments_lookup_failed");
+        }
+        assignments.push(...(data ?? []));
+        if ((data?.length ?? 0) < pageSize) break;
+      }
+
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await adminClient
+          .from("users")
+          .select("id,first_name,last_name,municipal_id,role,access,phone")
+          .in("role", ["worker", "crew_leader", "inspector"])
+          .order("first_name", { ascending: true })
+          .range(offset, offset + pageSize - 1);
+        if (error) {
+          console.error(
+            "login-with-municipal-id: supervisor_workforce_lookup_failed",
+            error.code,
+          );
+          return unavailable("supervisor_workforce_lookup_failed");
+        }
+        workforce.push(...(data ?? []));
+        if ((data?.length ?? 0) < pageSize) break;
+      }
+
+      return jsonResponse(200, { tasks, assignments, workforce });
+    }
+
+    if (body.action === "supervisor_create_task") {
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const department = typeof body.department === "string"
+        ? body.department.trim()
+        : "";
+      const serviceType = typeof body.service_type === "string"
+        ? body.service_type.trim()
+        : "";
+      const taskType = typeof body.task_type === "string"
+        ? body.task_type.trim()
+        : "";
+      const address = typeof body.address === "string"
+        ? body.address.trim()
+        : "";
+      const description = body.description == null
+        ? null
+        : typeof body.description === "string"
+        ? body.description.trim() || null
+        : undefined;
+      const instructions = body.instructions == null
+        ? null
+        : typeof body.instructions === "string"
+        ? body.instructions.trim() || null
+        : undefined;
+      const priority = typeof body.priority === "string"
+        ? body.priority.trim().toLowerCase()
+        : "";
+      const dueDate = body.due_date == null
+        ? null
+        : typeof body.due_date === "string"
+        ? body.due_date.trim()
+        : undefined;
+
+      if (
+        !title ||
+        title.length > 200 ||
+        !department ||
+        department.length > 150 ||
+        !serviceType ||
+        serviceType.length > 150 ||
+        !taskType ||
+        taskType.length > 150 ||
+        !address ||
+        address.length > 500 ||
+        description === undefined ||
+        (description?.length ?? 0) > 5000 ||
+        instructions === undefined ||
+        (instructions?.length ?? 0) > 5000 ||
+        !["low", "medium", "high", "urgent"].includes(priority) ||
+        dueDate === undefined ||
+        (dueDate !== null && !isIsoDate(dueDate))
+      ) {
+        return jsonResponse(400, {
+          error: "Complete the required task details with valid values.",
+        });
+      }
+
+      const { data: createdTask, error: createError } = await adminClient.rpc(
+        "supervisor_create_task",
+        {
+          p_supervisor_id: supervisorAuth.profileId,
+          p_title: title,
+          p_department: department,
+          p_service_type: serviceType,
+          p_task_type: taskType,
+          p_address: address,
+          p_description: description,
+          p_priority: priority,
+          p_due_date: dueDate,
+          p_instructions: instructions,
+        },
+      );
+      if (createError) {
+        console.error(
+          "login-with-municipal-id: supervisor_task_create_failed",
+          createError.code,
+        );
+        if (createError.code === "P0001" || createError.code === "22023") {
+          return jsonResponse(409, { error: createError.message });
+        }
+        return unavailable("supervisor_task_create_failed");
+      }
+      const task = Array.isArray(createdTask) ? createdTask[0] : createdTask;
+      if (typeof task !== "object" || task === null) {
+        console.error("login-with-municipal-id: supervisor_task_create_invalid_result");
+        return unavailable("supervisor_task_create_invalid_result");
+      }
+      return jsonResponse(201, { task });
+    }
+
+    if (body.action === "supervisor_task_details") {
+      const taskId = typeof body.task_id === "string" ? body.task_id.trim() : "";
+      if (!isUuid(taskId)) {
+        return jsonResponse(400, { error: "A task ID is required." });
+      }
+
+      const { data: task, error: taskError } = await adminClient
+        .from("tasks")
+        .select("*")
+        .eq("task_id", taskId)
+        .maybeSingle();
+      if (taskError) {
+        console.error(
+          "login-with-municipal-id: supervisor_task_lookup_failed",
+          taskError.code,
+        );
+        return unavailable("supervisor_task_lookup_failed");
+      }
+      if (!task) return jsonResponse(404, { error: "Task was not found." });
+
+      const [
+        assignmentsResult,
+        assignmentHistoryResult,
+        statusHistoryResult,
+        evidenceResult,
+      ] = await Promise.all([
+        adminClient
+          .from("task_assignments")
+          .select("task_id,user_id,assignment_role,assigned_at")
+          .eq("task_id", taskId)
+          .order("assigned_at", { ascending: true }),
+        adminClient
+          .from("task_assignment_history")
+          .select(
+            "history_id,assignment_role,previous_user_id,new_user_id,changed_by,changed_at",
+          )
+          .eq("task_id", taskId)
+          .order("changed_at", { ascending: false }),
+        adminClient
+          .from("task_status_history")
+          .select(
+            "history_id,task_id,previous_status,new_status,changed_by,changed_at,reason,notes",
+          )
+          .eq("task_id", taskId)
+          .order("changed_at", { ascending: false }),
+        adminClient
+          .from("task_evidence")
+          .select(
+            "evidence_id,task_id,image_storage_path,latitude,longitude,captured_at,captured_address,uploaded_by",
+          )
+          .eq("task_id", taskId)
+          .order("captured_at", { ascending: true }),
+      ]);
+      const detailErrors = [
+        assignmentsResult.error,
+        assignmentHistoryResult.error,
+        statusHistoryResult.error,
+        evidenceResult.error,
+      ];
+      const failedDetail = detailErrors.find((error) => error != null);
+      if (failedDetail) {
+        console.error(
+          "login-with-municipal-id: supervisor_task_details_lookup_failed",
+          failedDetail.code,
+        );
+        return unavailable("supervisor_task_details_lookup_failed");
+      }
+
+      const assignmentHistory = assignmentHistoryResult.data ?? [];
+      const statusHistory = statusHistoryResult.data ?? [];
+      const evidence = evidenceResult.data ?? [];
+      const personIds = [
+        ...(assignmentsResult.data ?? []).map((row) => row.user_id),
+        ...assignmentHistory.flatMap((row) => [
+          row.previous_user_id,
+          row.new_user_id,
+          row.changed_by,
+        ]),
+        ...statusHistory.map((row) => row.changed_by),
+        ...evidence.map((row) => row.uploaded_by),
+      ].filter((id): id is string => typeof id === "string" && id.length > 0);
+      const uniquePersonIds = [...new Set(personIds)];
+      const validPersonIds = uniquePersonIds.filter(isUuid);
+      const { data: people, error: peopleError } = validPersonIds.length === 0
+        ? { data: [], error: null }
+        : await adminClient
+          .from("users")
+          .select("id,first_name,last_name,municipal_id,role,access,phone")
+          .in("id", validPersonIds);
+      if (peopleError) {
+        console.error(
+          "login-with-municipal-id: supervisor_task_people_lookup_failed",
+          peopleError.code,
+        );
+        return unavailable("supervisor_task_people_lookup_failed");
+      }
+
+      return jsonResponse(200, {
+        task,
+        assignments: assignmentsResult.data ?? [],
+        assignment_history: assignmentHistory,
+        status_history: statusHistory,
+        evidence,
+        people: people ?? [],
+      });
+    }
+
+    const taskId = typeof body.task_id === "string" ? body.task_id.trim() : "";
+    const rawWorkerIds = body.worker_ids;
+    if (
+      !taskId ||
+      !isUuid(taskId) ||
+      !Array.isArray(rawWorkerIds) ||
+      rawWorkerIds.some((id) => typeof id !== "string" || !isUuid(id)) ||
+      rawWorkerIds.length > 100
+    ) {
+      return jsonResponse(400, { error: "Assignment details are invalid." });
+    }
+    const workerIds = [...new Set(rawWorkerIds as string[])];
+    const crewLeaderId = body.crew_leader_id == null
+      ? null
+      : typeof body.crew_leader_id === "string"
+      ? body.crew_leader_id
+      : undefined;
+    const inspectorId = body.inspector_id == null
+      ? null
+      : typeof body.inspector_id === "string"
+      ? body.inspector_id
+      : undefined;
+    if (
+      crewLeaderId === undefined ||
+      inspectorId === undefined ||
+      (crewLeaderId !== null && !isUuid(crewLeaderId)) ||
+      (inspectorId !== null && !isUuid(inspectorId))
+    ) {
+      return jsonResponse(400, { error: "Assignment details are invalid." });
+    }
+
+    const { error: saveError } = await adminClient.rpc(
+      "supervisor_update_task_assignments",
+      {
+        p_task_id: taskId,
+        p_supervisor_id: supervisorAuth.profileId,
+        p_worker_ids: workerIds,
+        p_crew_leader_id: crewLeaderId,
+        p_inspector_id: inspectorId,
+      },
+    );
+    if (saveError) {
+      console.error(
+        "login-with-municipal-id: supervisor_assignment_save_failed",
+        saveError.code,
+      );
+      if (saveError.code === "P0001" || saveError.code === "22023") {
+        return jsonResponse(409, { error: saveError.message });
+      }
+      return unavailable("supervisor_assignment_save_failed");
+    }
+    return jsonResponse(200, { saved: true });
+  }
 
   if ("action" in body && body.action === "profile") {
     const authorization = request.headers.get("Authorization");

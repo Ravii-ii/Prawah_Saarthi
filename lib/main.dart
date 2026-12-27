@@ -5,6 +5,7 @@ import 'screens/dashboard_page.dart';
 import 'screens/login_page.dart';
 import 'services/authentication_service.dart';
 import 'services/secure_auth_local_storage.dart';
+import 'services/supervisor_dashboard_service.dart';
 import 'services/task_dashboard_service.dart';
 import 'supabase_config.dart';
 
@@ -13,6 +14,7 @@ Future<void> main() async {
 
   AuthenticationService? authenticationService;
   TaskDashboardService? taskDashboardService;
+  SupervisorDashboardService? supervisorDashboardService;
   if (isSupabaseConfigured) {
     await Supabase.initialize(
       url: supabaseUrl,
@@ -27,12 +29,14 @@ Future<void> main() async {
     final client = Supabase.instance.client;
     authenticationService = SupabaseAuthenticationService(client);
     taskDashboardService = SupabaseTaskDashboardService(client);
+    supervisorDashboardService = SupabaseSupervisorDashboardService(client);
   }
 
   runApp(
     MyApp(
       authenticationService: authenticationService,
       taskDashboardService: taskDashboardService,
+      supervisorDashboardService: supervisorDashboardService,
     ),
   );
 }
@@ -42,10 +46,12 @@ class MyApp extends StatelessWidget {
     super.key,
     this.authenticationService,
     this.taskDashboardService,
+    this.supervisorDashboardService,
   });
 
   final AuthenticationService? authenticationService;
   final TaskDashboardService? taskDashboardService;
+  final SupervisorDashboardService? supervisorDashboardService;
 
   @override
   Widget build(BuildContext context) {
@@ -63,10 +69,12 @@ class MyApp extends StatelessWidget {
           ? DashboardPage(
               authenticationService: authenticationService!,
               taskDashboardService: taskDashboardService,
+              supervisorDashboardService: supervisorDashboardService,
             )
           : LoginPage(
               authenticationService: authenticationService,
               taskDashboardService: taskDashboardService,
+              supervisorDashboardService: supervisorDashboardService,
             ),
     );
   }
