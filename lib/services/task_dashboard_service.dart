@@ -21,7 +21,9 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
       'created_by,'
       'assigned_crew_leader_id,assigned_inspector_id,instructions,'
       'task_template_id,template_version,rejection_reason,cancellation_reason,'
-      'created_at,updated_at,version';
+      'created_at,updated_at,version,submitted_at,submitted_by,'
+      'blocked_reason,blocked_notes,expected_update_date,task_feedback';
+  static const _evidenceBucket = 'task-evidence';
 
   final SupabaseClient _client;
 
@@ -90,6 +92,8 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
               teamDetails[task.taskId]?.crewLeaderAssigned ?? false,
           crewLeaderName: teamDetails[task.taskId]?.crewLeaderName,
           workerNames: teamDetails[task.taskId]?.workerNames ?? const [],
+          workerContacts: teamDetails[task.taskId]?.workerContacts ?? const [],
+          crewLeaderContact: teamDetails[task.taskId]?.crewLeaderContact,
         ),
     ];
 
@@ -117,12 +121,33 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
       final taskId = _stringValue(item['task_id']);
       if (taskId == null) continue;
       final rawWorkerNames = item['worker_names'];
+      final rawWorkers = item['workers'];
+      final crewLeader = item['crew_leader'];
       detailsByTask[taskId] = _TaskTeamDetails(
         crewLeaderAssigned: item['crew_leader_assigned'] == true,
         crewLeaderName: _stringValue(item['crew_leader_name']),
         workerNames: rawWorkerNames is List
             ? rawWorkerNames.whereType<String>().toList()
             : const [],
+        workerContacts: rawWorkers is List
+            ? rawWorkers
+                  .whereType<Map>()
+                  .map(
+                    (worker) => EmployeeContact(
+                      name: _stringValue(worker['name']) ?? 'Field worker',
+                      phone: _stringValue(worker['phone']),
+                      municipalId: _stringValue(worker['municipal_id']),
+                    ),
+                  )
+                  .toList()
+            : const [],
+        crewLeaderContact: crewLeader is Map
+            ? EmployeeContact(
+                name: _stringValue(crewLeader['name']) ?? 'Crew Leader',
+                phone: _stringValue(crewLeader['phone']),
+                municipalId: _stringValue(crewLeader['municipal_id']),
+              )
+            : null,
       );
     }
     return detailsByTask;
@@ -140,6 +165,121 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
     }
     return TaskRecord.fromJson(task);
   }
+
+  Stream<TaskRecord> subscribeToTask(String taskId) {
+    return _client
+        .from('tasks')
+        .stream(primaryKey: ['task_id'])
+        .eq('task_id', taskId)
+        .map(
+          (rows) => rows
+              .map(TaskRecord.fromJson)
+              .where((task) => task.taskId == taskId)
+              .first,
+        );
+  }
+
+  Future<List<TaskEvidence>> loadTaskEvidence(String taskId) async {
+    try {
+      final rows = await _client
+          .from('task_evidence')
+          .select(
+            'evidence_id,task_id,image_storage_path,latitude,longitude,captured_at,captured_address,uploaded_by',
+          )
+          .eq('task_id', taskId)
+          .order('captured_at', ascending: true);
+      return rows.map(TaskEvidence.fromJson).toList();
+    } on PostgrestException {
+      return const [];
+    }
+  }
+
+  Future<List<TaskStatusHistory>> loadTaskStatusHistory(String taskId) async {
+    try {
+      final rows = await _client
+          .from('task_status_history')
+          .select(
+            'history_id,task_id,previous_status,new_status,changed_by,changed_at,reason,notes',
+          )
+          .eq('task_id', taskId)
+          .order('changed_at', ascending: true);
+      return rows.map(TaskStatusHistory.fromJson).toList();
+    } on PostgrestException {
+      return const [];
+    }
+  }
+
+  Future<String> getEvidenceSignedUrl(String storagePath) async {
+    return _client.storage
+        .from(_evidenceBucket)
+        .createSignedUrl(storagePath, 3600);
+  }
+
+  Future<TaskRecord> transitionTask({
+    required String taskId,
+    required String action,
+    Map<String, Object?>? details,
+  }) async {
+    final body = <String, Object?>{
+      'action': 'task_transition',
+      'task_id': taskId,
+      'transition': action,
+    };
+    if (details != null) body['details'] = details;
+    final response = await _client.functions.invoke(
+      _municipalLoginFunction,
+      body: body,
+    );
+    final data = response.data;
+    if (data is! Map) {
+      throw const FormatException('Task transition response is invalid.');
+    }
+    if (data['task'] is Map) {
+      return TaskRecord.fromJson(
+        Map<String, dynamic>.from(data['task'] as Map),
+      );
+    }
+    return loadTaskDetails(taskId);
+  }
+
+  Future<void> submitTaskWithEvidence({
+    required String taskId,
+    required List<TaskEvidenceUpload> evidence,
+    String? feedback,
+  }) async {
+    if (evidence.isEmpty || evidence.length > 3) {
+      throw ArgumentError('Task completion requires 1 to 3 images.');
+    }
+
+    final uploadedEvidence = <Map<String, Object?>>[];
+    for (var index = 0; index < evidence.length; index++) {
+      final item = evidence[index];
+      final safeName = item.fileName.replaceAll(
+        RegExp(r'[^A-Za-z0-9_.-]'),
+        '_',
+      );
+      final storagePath =
+          '$taskId/${DateTime.now().toUtc().microsecondsSinceEpoch}_${index + 1}_$safeName';
+      await _client.storage
+          .from(_evidenceBucket)
+          .uploadBinary(
+            storagePath,
+            item.bytes,
+            fileOptions: const FileOptions(cacheControl: '3600', upsert: false),
+          );
+      uploadedEvidence.add({
+        'image_storage_path': storagePath,
+        'latitude': item.latitude,
+        'longitude': item.longitude,
+        'captured_at': item.capturedAt,
+        'captured_address': item.capturedAddress,
+      });
+    }
+
+    final details = <String, Object?>{'evidence': uploadedEvidence};
+    if (feedback != null) details['feedback'] = feedback;
+    await transitionTask(taskId: taskId, action: 'submitted', details: details);
+  }
 }
 
 class _TaskTeamDetails {
@@ -147,11 +287,15 @@ class _TaskTeamDetails {
     this.crewLeaderAssigned = false,
     this.crewLeaderName,
     this.workerNames = const [],
+    this.workerContacts = const [],
+    this.crewLeaderContact,
   });
 
   final bool crewLeaderAssigned;
   final String? crewLeaderName;
   final List<String> workerNames;
+  final List<EmployeeContact> workerContacts;
+  final EmployeeContact? crewLeaderContact;
 }
 
 String? _stringValue(Object? value) {

@@ -158,10 +158,25 @@ class _DashboardPageState extends State<DashboardPage> {
   void _openTaskDetails(String taskId) {
     final service = widget.taskDashboardService;
     if (service == null) return;
+    final profile = _employeeProfile;
+    EmployeeTask? employeeTask;
+    for (final entry in _dashboardData?.tasks ?? const <EmployeeTask>[]) {
+      if (entry.task.taskId == taskId) {
+        employeeTask = entry;
+        break;
+      }
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            TaskDetailsPage(taskId: taskId, taskDashboardService: service),
+        builder: (_) => TaskDetailsPage(
+          taskId: taskId,
+          taskDashboardService: service,
+          employeeProfile: profile,
+          workerNames: employeeTask?.workerNames ?? const [],
+          workerContacts: employeeTask?.workerContacts ?? const [],
+          crewLeaderContact: employeeTask?.crewLeaderContact,
+          crewLeaderName: employeeTask?.crewLeaderName,
+        ),
       ),
     );
   }

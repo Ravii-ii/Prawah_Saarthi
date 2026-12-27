@@ -160,6 +160,7 @@ void main() {
             task: TaskRecord(
               taskId: 'TASK-001',
               title: 'Clear blocked drain',
+              description: 'Remove accumulated debris from the drain.',
               taskType: 'Drain cleaning',
               serviceType: 'Maintenance',
               address: '12 Main Road',
@@ -171,7 +172,19 @@ void main() {
             ),
             crewLeaderName: 'Ravi Singh',
             crewLeaderAssigned: true,
-            workerNames: [],
+            workerNames: ['Mina Patel'],
+            workerContacts: [
+              EmployeeContact(
+                name: 'Mina Patel',
+                municipalId: 'WRK-021',
+                phone: '+91 90000 00021',
+              ),
+            ],
+            crewLeaderContact: EmployeeContact(
+              name: 'Ravi Singh',
+              municipalId: 'CL-001',
+              phone: '+91 90000 00001',
+            ),
           ),
         ],
       ),
@@ -221,8 +234,23 @@ void main() {
     await tester.tap(find.text('View Details'));
     await tester.pumpAndSettle();
     expect(find.byType(TaskDetailsPage), findsOneWidget);
+    expect(
+      tester.widget<TaskDetailsPage>(find.byType(TaskDetailsPage)).workerNames,
+      ['Mina Patel'],
+    );
     expect(taskService.requestedTaskId, 'TASK-001');
-    expect(find.text('Task ID'), findsOneWidget);
+    expect(find.text('12 Main Road'), findsOneWidget);
+    expect(
+      find.text('Remove accumulated debris from the drain.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Mina Patel'), findsOneWidget);
+    expect(find.text('WRK-021'), findsOneWidget);
+    expect(find.text('+91 90000 00001'), findsOneWidget);
+    expect(find.text('CL-001'), findsOneWidget);
+    expect(find.text('Task Information'), findsNothing);
+    expect(find.text('Task Status & Timeline'), findsNothing);
+    expect(find.text('Start Task'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
@@ -251,6 +279,13 @@ void main() {
             crewLeaderName: null,
             crewLeaderAssigned: true,
             workerNames: ['Mina Patel', 'Dev Kumar', 'Rani Shah'],
+            workerContacts: [
+              EmployeeContact(
+                name: 'Mina Patel',
+                municipalId: 'WRK-021',
+                phone: '+91 90000 00021',
+              ),
+            ],
           ),
         ],
       ),
@@ -274,6 +309,147 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
+  });
+
+  testWidgets('crew leader can view assigned worker contact details', (
+    tester,
+  ) async {
+    final service = _FakeTaskDashboardService(
+      const EmployeeDashboardData(
+        role: UserRole.crewLeader,
+        firstName: 'Ravi',
+        lastName: 'Singh',
+        tasks: [
+          EmployeeTask(
+            task: TaskRecord(
+              taskId: 'TASK-DETAIL',
+              title: 'Inspect drain',
+              status: 'created',
+            ),
+            crewLeaderName: 'Ravi Singh',
+            crewLeaderAssigned: true,
+            workerNames: ['Mina Patel'],
+            workerContacts: [
+              EmployeeContact(
+                name: 'Mina Patel',
+                municipalId: 'WRK-021',
+                phone: '+91 90000 00021',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TaskDetailsPage(
+          taskId: 'TASK-DETAIL',
+          taskDashboardService: service,
+          employeeProfile: const EmployeeProfile(
+            userId: 'leader-1',
+            role: UserRole.crewLeader,
+            firstName: 'Ravi',
+            lastName: 'Singh',
+          ),
+          workerNames: const ['Mina Patel'],
+          workerContacts: const [
+            EmployeeContact(
+              name: 'Mina Patel',
+              municipalId: 'WRK-021',
+              phone: '+91 90000 00021',
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Assigned field workers'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mina Patel'), findsOneWidget);
+    await tester.tap(find.byTooltip('View Mina Patel details'));
+    await tester.pumpAndSettle();
+    expect(find.text('+91 90000 00021'), findsOneWidget);
+    expect(find.text('WRK-021'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('blocking a task requires a reason before blocked submission', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final service = _FakeTaskDashboardService(
+      const EmployeeDashboardData(
+        role: UserRole.crewLeader,
+        firstName: 'Ravi',
+        lastName: 'Singh',
+        tasks: [
+          EmployeeTask(
+            task: TaskRecord(
+              taskId: 'TASK-BLOCK',
+              title: 'Clear blocked drain',
+              status: 'In Progress',
+            ),
+            crewLeaderName: 'Ravi Singh',
+            crewLeaderAssigned: true,
+            workerNames: [],
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TaskDetailsPage(
+          taskId: 'TASK-BLOCK',
+          taskDashboardService: service,
+          employeeProfile: const EmployeeProfile(
+            userId: 'leader-1',
+            role: UserRole.crewLeader,
+            firstName: 'Ravi',
+            lastName: 'Singh',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Capture Image'), findsOneWidget);
+    expect(
+      find.textContaining('Camera photos include GPS coordinates'),
+      findsNothing,
+    );
+    expect(
+      find.textContaining('sent to OpenStreetMap'),
+      findsNothing,
+    );
+    await tester.tap(find.text('Mark as Blocked'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reason for blocking'), findsOneWidget);
+    expect(find.text('Submit Blocked Task'), findsOneWidget);
+
+    final submitButton = tester.widget<FilledButton>(
+      find.byKey(const Key('submit-task-button')),
+    );
+    expect(submitButton.onPressed, isNull);
+    await tester.enterText(
+      find.byType(TextField).first,
+      'Drain access is obstructed by a fallen tree.',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('submit-task-button')))
+          .onPressed,
+      isNotNull,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('task and profile tabs show available backend information', (

@@ -46,6 +46,12 @@ function supportedRole(value: unknown): string | null {
   }
 }
 
+type EmployeeContact = {
+  name: string;
+  municipal_id: string;
+  phone: string;
+};
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -216,6 +222,8 @@ Deno.serve(async (request: Request) => {
         crew_leader_assigned: boolean;
         crew_leader_name: string;
         worker_names: string[];
+        crew_leader: EmployeeContact | null;
+        workers: EmployeeContact[];
       }
     >(
       authorizedTaskIds.map((taskId) => [
@@ -225,13 +233,15 @@ Deno.serve(async (request: Request) => {
           crew_leader_assigned: false,
           crew_leader_name: "",
           worker_names: [],
+          crew_leader: null,
+          workers: [],
         },
       ]),
     );
 
     const leaderIdByTask = new Map<string, string>();
     const workerIdsByTask = new Map<string, Set<string>>();
-    if (role === "worker" && authorizedTaskIds.length > 0) {
+    if (authorizedTaskIds.length > 0) {
       const { data: tasks, error: tasksError } = await adminClient
         .from("tasks")
         .select("task_id,assigned_crew_leader_id")
@@ -277,7 +287,9 @@ Deno.serve(async (request: Request) => {
           leaderIdByTask.set(taskId, leaderId);
         }
       }
-    } else if (role === "crew_leader" && authorizedTaskIds.length > 0) {
+    }
+
+    if (authorizedTaskIds.length > 0) {
       const { data: workerAssignments, error: workerAssignmentsError } =
         await adminClient
           .from("task_assignments")
@@ -313,11 +325,11 @@ Deno.serve(async (request: Request) => {
         ...[...workerIdsByTask.values()].flatMap((ids) => [...ids]),
       ]),
     ];
-    const nameById = new Map<string, string>();
+    const contactById = new Map<string, EmployeeContact>();
     if (relatedUserIds.length > 0) {
       const { data: relatedUsers, error: relatedUsersError } = await adminClient
         .from("users")
-        .select("id,first_name,last_name,municipal_id")
+        .select("id,first_name,last_name,municipal_id,phone")
         .in("id", [...new Set(relatedUserIds)]);
       if (relatedUsersError) {
         console.error(
@@ -337,25 +349,294 @@ Deno.serve(async (request: Request) => {
         const fallback = typeof user.municipal_id === "string"
           ? user.municipal_id
           : "";
-        nameById.set(String(user.id), name || fallback);
+        contactById.set(String(user.id), {
+          name: name || fallback || "Employee",
+          municipal_id: fallback,
+          phone: typeof user.phone === "string" ? user.phone : "",
+        });
       }
     }
 
     for (const team of teams.values()) {
-      if (role === "worker") {
-        const leaderId = leaderIdByTask.get(team.task_id);
-        team.crew_leader_assigned = leaderId != null;
-        team.crew_leader_name = leaderId ? nameById.get(leaderId) ?? "" : "";
-      } else if (role === "crew_leader") {
-        team.worker_names = [
-          ...(workerIdsByTask.get(team.task_id) ?? new Set<string>()),
-        ]
-          .map((workerId) => nameById.get(workerId) ?? "")
-          .filter((name) => name.length > 0);
-      }
+      const leaderId = leaderIdByTask.get(team.task_id);
+      const leader = leaderId ? contactById.get(leaderId) ?? null : null;
+      team.crew_leader_assigned = leaderId != null;
+      team.crew_leader_name = leader?.name ?? "";
+      team.crew_leader = leader
+        ? { ...leader, phone: role === "worker" ? leader.phone : "" }
+        : null;
+      team.workers = [
+        ...(workerIdsByTask.get(team.task_id) ?? new Set<string>()),
+      ]
+        .map((workerId) => contactById.get(workerId))
+        .filter((contact): contact is EmployeeContact => contact != null)
+        .map((contact) => ({
+          ...contact,
+          phone: role === "crew_leader" ? contact.phone : "",
+        }));
+      team.worker_names = team.workers.map((worker) => worker.name);
     }
 
     return jsonResponse(200, { teams: [...teams.values()] });
+  }
+
+  if ("action" in body && body.action === "task_transition") {
+    const authorization = request.headers.get("Authorization");
+    const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (!accessToken) {
+      return jsonResponse(401, { error: "Authentication is required." });
+    }
+
+    const taskId =
+      "task_id" in body && typeof body.task_id === "string"
+        ? body.task_id.trim()
+        : "";
+    const transition =
+      "transition" in body && typeof body.transition === "string"
+        ? body.transition.trim().toLowerCase().replace(/[\s-]+/g, "_")
+        : "";
+    if (!taskId || !transition) {
+      return jsonResponse(400, { error: "Task and transition are required." });
+    }
+
+    const { data: authData, error: authError } = await authClient.auth.getUser(
+      accessToken,
+    );
+    if (authError || !authData.user?.email) {
+      return jsonResponse(401, { error: "Authentication is required." });
+    }
+
+    const { data: profile, error: profileError } = await adminClient
+      .from("users")
+      .select("id,role")
+      .eq("email", authData.user.email)
+      .maybeSingle();
+    if (profileError || !profile) {
+      return jsonResponse(403, { error: "Employee profile unavailable." });
+    }
+
+    const role = supportedRole(profile.role);
+    if (role !== "crew_leader") {
+      return jsonResponse(403, {
+        error: "Only the assigned Crew Leader can change task execution.",
+      });
+    }
+
+    const profileId = String(profile.id);
+    const { data: assignment, error: assignmentError } = await adminClient
+      .from("task_assignments")
+      .select("task_id")
+      .eq("task_id", taskId)
+      .eq("user_id", profileId)
+      .eq("assignment_role", "crew_leader")
+      .maybeSingle();
+    if (assignmentError || !assignment) {
+      return jsonResponse(403, {
+        error: "The authenticated user is not assigned as Crew Leader.",
+      });
+    }
+
+    const { data: task, error: taskError } = await adminClient
+      .from("tasks")
+      .select("*")
+      .eq("task_id", taskId)
+      .maybeSingle();
+    if (taskError || !task) {
+      return jsonResponse(404, { error: "Task is unavailable." });
+    }
+    if (
+      typeof task.assigned_crew_leader_id === "string" &&
+      task.assigned_crew_leader_id &&
+      task.assigned_crew_leader_id !== profileId
+    ) {
+      return jsonResponse(403, {
+        error: "The authenticated user is not the assigned Crew Leader.",
+      });
+    }
+
+    const previousStatus =
+      typeof task.status === "string"
+        ? task.status.trim().toLowerCase().replace(/[\s-]+/g, "_")
+        : "";
+    const now = new Date().toISOString();
+    let updates: Record<string, unknown> = {
+      status: transition,
+      updated_at: now,
+    };
+    const details =
+      "details" in body && typeof body.details === "object" && body.details
+        ? body.details as Record<string, unknown>
+        : {};
+
+    if (transition === "in_progress") {
+      if (
+        previousStatus !== "created" &&
+        previousStatus !== "assigned" &&
+        previousStatus !== "accepted" &&
+        previousStatus !== "blocked"
+      ) {
+        return jsonResponse(409, {
+          error: "This task cannot be started from its current status.",
+        });
+      }
+      updates = {
+        ...updates,
+        ...(typeof details.feedback === "string"
+          ? { task_feedback: details.feedback.trim() }
+          : {}),
+      };
+    } else if (transition === "blocked") {
+      if (previousStatus !== "in_progress") {
+        return jsonResponse(409, {
+          error: "Only an in-progress task can be marked blocked.",
+        });
+      }
+      const reason =
+        typeof details.blocked_reason === "string"
+          ? details.blocked_reason.trim()
+          : "";
+      if (!reason) {
+        return jsonResponse(400, {
+          error: "A blocking reason is required.",
+        });
+      }
+      updates = {
+        ...updates,
+        blocked_reason: reason,
+        task_feedback: reason,
+        blocked_notes:
+          typeof details.blocked_notes === "string"
+            ? details.blocked_notes.trim()
+            : null,
+        expected_update_date: expectedDate,
+      };
+    } else if (transition === "submitted") {
+      if (previousStatus !== "in_progress") {
+        return jsonResponse(409, {
+          error: "Only an in-progress task can be submitted.",
+        });
+      }
+      if (!Array.isArray(details.evidence)) {
+        return jsonResponse(400, { error: "Completion evidence is required." });
+      }
+      const evidence = details.evidence as unknown[];
+      if (evidence.length < 1 || evidence.length > 3) {
+        return jsonResponse(400, {
+          error: "A task requires 1 to 3 completion images.",
+        });
+      }
+      for (const item of evidence) {
+        if (
+          typeof item !== "object" ||
+          item === null ||
+          typeof (item as Record<string, unknown>).image_storage_path !== "string" ||
+          typeof (item as Record<string, unknown>).latitude !== "number" ||
+          typeof (item as Record<string, unknown>).longitude !== "number" ||
+          typeof (item as Record<string, unknown>).captured_at !== "string" ||
+          typeof (item as Record<string, unknown>).captured_address !== "string"
+        ) {
+          return jsonResponse(400, {
+            error: "Every image requires storage path and GPS metadata.",
+          });
+        }
+        const row = item as Record<string, unknown>;
+        const storagePath = row.image_storage_path as string;
+        const latitude = row.latitude as number;
+        const longitude = row.longitude as number;
+        if (
+          !storagePath.startsWith(`${taskId}/`) ||
+          !(row.captured_address as string).trim() ||
+          !Number.isFinite(latitude) ||
+          latitude < -90 ||
+          latitude > 90 ||
+          !Number.isFinite(longitude) ||
+          longitude < -180 ||
+          longitude > 180
+        ) {
+          return jsonResponse(400, {
+            error: "Evidence must belong to this task and include valid GPS coordinates.",
+          });
+        }
+      }
+      updates = {
+        ...updates,
+        submitted_at: now,
+        submitted_by: profileId,
+        task_feedback:
+          typeof details.feedback === "string" ? details.feedback.trim() : null,
+      };
+    } else {
+      return jsonResponse(400, {
+        error: "Unsupported Crew Leader task transition.",
+      });
+    }
+
+    let evidenceRows: Record<string, unknown>[] = [];
+    if (transition === "submitted") {
+      evidenceRows = (details.evidence as unknown[]).map((item) => {
+        const evidence = item as Record<string, unknown>;
+        return {
+          task_id: taskId,
+          image_storage_path: evidence.image_storage_path,
+          latitude: evidence.latitude,
+          longitude: evidence.longitude,
+          captured_at: evidence.captured_at,
+          captured_address: evidence.captured_address,
+          uploaded_by: profileId,
+        };
+      });
+      const { error: evidenceError } = await adminClient
+        .from("task_evidence")
+        .insert(evidenceRows);
+      if (evidenceError) {
+        console.error(
+          "login-with-municipal-id: task_evidence_insert_failed",
+          evidenceError.code,
+        );
+        return unavailable("task_evidence_insert_failed");
+      }
+    }
+
+    const { data: updatedTask, error: updateError } = await adminClient
+      .from("tasks")
+      .update(updates)
+      .eq("task_id", taskId)
+      .eq("status", task.status)
+      .select("*")
+      .maybeSingle();
+    if (updateError || !updatedTask) {
+      if (evidenceRows.length > 0) {
+        const paths = evidenceRows.map(
+          (evidence) => evidence.image_storage_path,
+        );
+        await adminClient
+          .from("task_evidence")
+          .delete()
+          .eq("task_id", taskId)
+          .in("image_storage_path", paths);
+      }
+      return jsonResponse(409, {
+        error: "Task status changed concurrently or is unavailable.",
+      });
+    }
+
+    await adminClient.from("task_status_history").insert({
+      task_id: taskId,
+      previous_status: task.status,
+      new_status: transition,
+      changed_by: profileId,
+      changed_at: now,
+      reason:
+        typeof details.blocked_reason === "string"
+          ? details.blocked_reason
+          : null,
+      notes:
+        typeof details.blocked_notes === "string"
+          ? details.blocked_notes
+          : null,
+    });
+
+    return jsonResponse(200, { task: updatedTask });
   }
 
   if (

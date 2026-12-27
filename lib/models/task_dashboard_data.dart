@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'user_role.dart';
 
 class EmployeeProfile {
@@ -51,6 +53,12 @@ class TaskRecord {
     this.createdAt,
     this.updatedAt,
     this.version,
+    this.submittedAt,
+    this.submittedBy,
+    this.blockedReason,
+    this.blockedNotes,
+    this.expectedUpdateDate,
+    this.taskFeedback,
   });
 
   final String taskId;
@@ -79,6 +87,12 @@ class TaskRecord {
   final String? createdAt;
   final String? updatedAt;
   final String? version;
+  final String? submittedAt;
+  final String? submittedBy;
+  final String? blockedReason;
+  final String? blockedNotes;
+  final String? expectedUpdateDate;
+  final String? taskFeedback;
 
   factory TaskRecord.fromJson(Map<String, dynamic> row) {
     final taskId = _stringValue(row['task_id']);
@@ -113,6 +127,118 @@ class TaskRecord {
       createdAt: _stringValue(row['created_at']),
       updatedAt: _stringValue(row['updated_at']),
       version: _stringValue(row['version']),
+      submittedAt: _stringValue(row['submitted_at']),
+      submittedBy: _stringValue(row['submitted_by']),
+      blockedReason: _stringValue(row['blocked_reason']),
+      blockedNotes: _stringValue(row['blocked_notes']),
+      expectedUpdateDate: _stringValue(row['expected_update_date']),
+      taskFeedback: _stringValue(row['task_feedback']),
+    );
+  }
+}
+
+class TaskEvidenceUpload {
+  const TaskEvidenceUpload({
+    required this.bytes,
+    required this.fileName,
+    required this.latitude,
+    required this.longitude,
+    required this.capturedAt,
+    required this.capturedAddress,
+  });
+
+  final Uint8List bytes;
+  final String fileName;
+  final double latitude;
+  final double longitude;
+  final String capturedAt;
+  final String capturedAddress;
+}
+
+class TaskEvidence {
+  const TaskEvidence({
+    required this.evidenceId,
+    required this.taskId,
+    required this.imageStoragePath,
+    this.latitude,
+    this.longitude,
+    this.capturedAt,
+    this.capturedAddress,
+    this.uploadedBy,
+  });
+
+  final String evidenceId;
+  final String taskId;
+  final String imageStoragePath;
+  final String? latitude;
+  final String? longitude;
+  final String? capturedAt;
+  final String? capturedAddress;
+  final String? uploadedBy;
+
+  factory TaskEvidence.fromJson(Map<String, dynamic> row) {
+    final evidenceId =
+        _stringValue(row['evidence_id']) ??
+        _stringValue(row['id']) ??
+        _stringValue(row['image_storage_path']) ??
+        '';
+    final taskId = _stringValue(row['task_id']) ?? '';
+    final imageStoragePath =
+        _stringValue(row['image_storage_path']) ??
+        _stringValue(row['storage_path']) ??
+        '';
+    if (taskId.isEmpty || imageStoragePath.isEmpty) {
+      throw const FormatException('Task evidence row is incomplete.');
+    }
+    return TaskEvidence(
+      evidenceId: evidenceId,
+      taskId: taskId,
+      imageStoragePath: imageStoragePath,
+      latitude: _stringValue(row['latitude']),
+      longitude: _stringValue(row['longitude']),
+      capturedAt: _stringValue(row['captured_at']),
+      capturedAddress: _stringValue(row['captured_address']),
+      uploadedBy: _stringValue(row['uploaded_by']),
+    );
+  }
+}
+
+class TaskStatusHistory {
+  const TaskStatusHistory({
+    required this.historyId,
+    required this.taskId,
+    this.previousStatus,
+    this.newStatus,
+    this.changedBy,
+    this.changedAt,
+    this.reason,
+    this.notes,
+  });
+
+  final String historyId;
+  final String taskId;
+  final String? previousStatus;
+  final String? newStatus;
+  final String? changedBy;
+  final String? changedAt;
+  final String? reason;
+  final String? notes;
+
+  factory TaskStatusHistory.fromJson(Map<String, dynamic> row) {
+    final taskId = _stringValue(row['task_id']) ?? '';
+    final historyId =
+        _stringValue(row['history_id']) ?? _stringValue(row['id']) ?? '';
+    return TaskStatusHistory(
+      historyId: historyId,
+      taskId: taskId,
+      previousStatus: _stringValue(row['previous_status']),
+      newStatus: _stringValue(row['new_status']) ?? _stringValue(row['status']),
+      changedBy:
+          _stringValue(row['changed_by']) ?? _stringValue(row['performed_by']),
+      changedAt:
+          _stringValue(row['changed_at']) ?? _stringValue(row['created_at']),
+      reason: _stringValue(row['reason']),
+      notes: _stringValue(row['notes']),
     );
   }
 }
@@ -123,12 +249,24 @@ class EmployeeTask {
     required this.crewLeaderName,
     required this.crewLeaderAssigned,
     required this.workerNames,
+    this.workerContacts = const [],
+    this.crewLeaderContact,
   });
 
   final TaskRecord task;
   final String? crewLeaderName;
   final bool crewLeaderAssigned;
   final List<String> workerNames;
+  final List<EmployeeContact> workerContacts;
+  final EmployeeContact? crewLeaderContact;
+}
+
+class EmployeeContact {
+  const EmployeeContact({required this.name, this.phone, this.municipalId});
+
+  final String name;
+  final String? phone;
+  final String? municipalId;
 }
 
 class EmployeeDashboardData {

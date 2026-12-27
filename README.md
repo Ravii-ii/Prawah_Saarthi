@@ -64,6 +64,21 @@ Municipal ID sign-in and the profile action use `public.users.role` for the
 employee's role. Notifications, attendance, map data, and sync queue data are
 not connected and do not show fabricated records.
 
+## Task execution workflow
+
+The Task Details screen synchronizes task changes through Supabase real-time
+subscriptions. Assigned Crew Leaders can start accepted tasks, mark in-progress
+tasks blocked, and submit 1–3 geotagged completion images. Workers have a
+read-only view of status, history, blocking information, and evidence.
+Address lookup uses Android's native geocoder first; if that fails, the app
+sends the captured coordinates to OpenStreetMap Nominatim and displays
+OpenStreetMap attribution with the evidence.
+
+Before deploying workflow changes, apply the migrations in
+`supabase/migrations/` and deploy the `login-with-municipal-id` Edge Function.
+The server action validates the authenticated employee, crew-leader assignment,
+status transition, and required GPS evidence metadata.
+
 A few resources to get you started if this is your first Flutter project:
 
 - [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
