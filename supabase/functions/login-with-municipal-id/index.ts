@@ -228,9 +228,6 @@ Deno.serve(async (request: Request) => {
       const department = typeof body.department === "string"
         ? body.department.trim()
         : "";
-      const serviceType = typeof body.service_type === "string"
-        ? body.service_type.trim()
-        : "";
       const taskType = typeof body.task_type === "string"
         ? body.task_type.trim()
         : "";
@@ -261,8 +258,6 @@ Deno.serve(async (request: Request) => {
         title.length > 200 ||
         !department ||
         department.length > 150 ||
-        !serviceType ||
-        serviceType.length > 150 ||
         !taskType ||
         taskType.length > 150 ||
         !address ||
@@ -286,7 +281,7 @@ Deno.serve(async (request: Request) => {
           p_supervisor_id: supervisorAuth.profileId,
           p_title: title,
           p_department: department,
-          p_service_type: serviceType,
+          p_service_type: null,
           p_task_type: taskType,
           p_address: address,
           p_description: description,

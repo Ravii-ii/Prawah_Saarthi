@@ -4,6 +4,22 @@ import '../models/supervisor_dashboard_data.dart';
 import '../models/task_dashboard_data.dart';
 import '../models/user_role.dart';
 import '../services/supervisor_dashboard_service.dart';
+import '../widgets/prawah_navigation.dart';
+
+class _TaskDateFilter {
+  const _TaskDateFilter({required this.startDate, required this.endDate});
+
+  final DateTime startDate;
+  final DateTime endDate;
+}
+
+class _TaskDateFilterDialogResult {
+  const _TaskDateFilterDialogResult.applied(this.filter) : cleared = false;
+  const _TaskDateFilterDialogResult.cleared() : filter = null, cleared = true;
+
+  final _TaskDateFilter? filter;
+  final bool cleared;
+}
 
 class SupervisorDashboardPage extends StatefulWidget {
   const SupervisorDashboardPage({
@@ -35,9 +51,11 @@ class SupervisorDashboardPage extends StatefulWidget {
 }
 
 class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedTab = 0;
   String _taskFilter = 'All';
   bool _onlyUnassigned = false;
+  _TaskDateFilter? _taskDateFilter;
   final _taskSearch = TextEditingController();
   final _workforceSearch = TextEditingController();
   String _workforceRole = 'All';
@@ -60,6 +78,15 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     super.dispose();
   }
 
+  void _returnToHome() {
+    Navigator.of(context).pop();
+    if (!mounted) return;
+    setState(() {
+      _selectedTab = 0;
+      _onlyUnassigned = false;
+    });
+  }
+
   Future<void> _openTask(TaskRecord task) async {
     final service = widget.service;
     final dashboard = widget.dashboard;
@@ -71,6 +98,7 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
           dashboard: dashboard,
           service: service,
           onSaved: widget.onRetry,
+          onBackPressed: _returnToHome,
         ),
       ),
     );
@@ -81,7 +109,10 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     if (service == null) return;
     final createdTask = await Navigator.of(context).push<TaskRecord>(
       MaterialPageRoute<TaskRecord>(
-        builder: (_) => SupervisorCreateTaskPage(service: service),
+        builder: (_) => SupervisorCreateTaskPage(
+          service: service,
+          onBackPressed: _returnToHome,
+        ),
       ),
     );
     if (createdTask == null || !mounted) return;
@@ -109,6 +140,18 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     });
   }
 
+  Future<void> _openDateFilter() async {
+    final result = await showDialog<_TaskDateFilterDialogResult>(
+      context: context,
+      builder: (_) => _TaskDateFilterDialog(initialFilter: _taskDateFilter),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _taskDateFilter = result.cleared ? null : result.filter;
+      _selectedTab = 1;
+    });
+  }
+
   void _showNotifications() {
     showDialog<void>(
       context: context,
@@ -130,59 +173,77 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
   @override
   Widget build(BuildContext context) {
     final dashboard = widget.dashboard;
-    final titles = ['Home', 'Tasks', 'Workforce', 'Reports', 'Profile'];
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Municipal Crew Services',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            Text(
-              'Supervisor Dashboard · ${titles[_selectedTab]}',
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          if (_selectedTab == 0 || _selectedTab == 1)
-            IconButton(
-              tooltip: 'Create task',
-              onPressed: widget.isLoading ? null : _openCreateTask,
-              icon: const Icon(Icons.add_task),
-            ),
-          IconButton(
-            tooltip: 'Refresh dashboard',
-            onPressed: widget.isLoading ? null : widget.onRetry,
-            icon: const Icon(Icons.refresh),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: PrawahNavigationDrawer(
+        items: [
+          PrawahDrawerItem(
+            label: 'Home',
+            icon: Icons.space_dashboard_outlined,
+            selected: _selectedTab == 0,
+            onTap: () => setState(() {
+              _selectedTab = 0;
+              _onlyUnassigned = false;
+            }),
           ),
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: _showNotifications,
-            icon: const Icon(Icons.notifications_none),
+          PrawahDrawerItem(
+            label: 'Tasks',
+            icon: Icons.assignment_outlined,
+            selected: _selectedTab == 1,
+            onTap: () => setState(() {
+              _selectedTab = 1;
+            }),
           ),
-          IconButton(
-            tooltip: 'Profile',
-            onPressed: () => setState(() => _selectedTab = 4),
-            icon: const Icon(Icons.account_circle_outlined),
+          PrawahDrawerItem(
+            label: 'Workforce',
+            icon: Icons.groups_outlined,
+            selected: _selectedTab == 2,
+            onTap: () => setState(() {
+              _selectedTab = 2;
+              _onlyUnassigned = false;
+            }),
           ),
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: widget.isSigningOut ? null : widget.onSignOut,
-            icon: widget.isSigningOut
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.logout),
+          PrawahDrawerItem(
+            label: 'Reports',
+            icon: Icons.bar_chart_outlined,
+            selected: _selectedTab == 3,
+            onTap: () => setState(() {
+              _selectedTab = 3;
+              _onlyUnassigned = false;
+            }),
           ),
-          const SizedBox(width: 4),
+          PrawahDrawerItem(
+            label: 'Profile',
+            icon: Icons.person_outline,
+            selected: _selectedTab == 4,
+            onTap: () => setState(() {
+              _selectedTab = 4;
+              _onlyUnassigned = false;
+            }),
+          ),
+          PrawahDrawerItem(
+            label: 'Create task',
+            icon: Icons.add_task,
+            onTap: widget.isLoading ? () {} : _openCreateTask,
+          ),
+          PrawahDrawerItem(
+            label: 'Refresh dashboard',
+            icon: Icons.refresh,
+            onTap: widget.isLoading ? () {} : widget.onRetry,
+          ),
+          PrawahDrawerItem(
+            label: 'Notifications',
+            icon: Icons.notifications_none,
+            onTap: _showNotifications,
+          ),
+          PrawahDrawerItem(
+            label: widget.isSigningOut ? 'Signing out...' : 'Sign out',
+            icon: Icons.logout,
+            onTap: widget.isSigningOut ? () {} : widget.onSignOut,
+          ),
         ],
       ),
       body: Column(
@@ -294,10 +355,12 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
         filters: _taskFilters,
         selectedFilter: _taskFilter,
         onlyUnassigned: _onlyUnassigned,
+        dateFilter: _taskDateFilter,
         onFilterChanged: (value) => setState(() {
           _taskFilter = value;
           _onlyUnassigned = false;
         }),
+        onOpenDateFilter: _openDateFilter,
         onClearUnassigned: () => setState(() => _onlyUnassigned = false),
         onOpenTask: _openTask,
       ),
@@ -503,6 +566,7 @@ class _HomeTab extends StatelessWidget {
                 (task) => _TaskCard(
                   task: task,
                   dashboard: dashboard,
+                  showAssignmentDetails: false,
                   onTap: () => onOpenTask(task),
                 ),
               ),
@@ -518,7 +582,9 @@ class _TaskManagementTab extends StatelessWidget {
     required this.filters,
     required this.selectedFilter,
     required this.onlyUnassigned,
+    required this.dateFilter,
     required this.onFilterChanged,
+    required this.onOpenDateFilter,
     required this.onClearUnassigned,
     required this.onOpenTask,
   });
@@ -528,7 +594,9 @@ class _TaskManagementTab extends StatelessWidget {
   final List<String> filters;
   final String selectedFilter;
   final bool onlyUnassigned;
+  final _TaskDateFilter? dateFilter;
   final ValueChanged<String> onFilterChanged;
+  final VoidCallback onOpenDateFilter;
   final VoidCallback onClearUnassigned;
   final ValueChanged<TaskRecord> onOpenTask;
 
@@ -543,12 +611,16 @@ class _TaskManagementTab extends StatelessWidget {
               final filterMatches = _filterMatches(selectedFilter, status);
               final assignmentMatches =
                   !onlyUnassigned || _isUnassigned(task, dashboard);
+              final dateMatches = _taskMatchesDateFilter(task, dateFilter);
               final textMatches =
                   query.isEmpty ||
                   [task.taskId, task.title, task.address]
                       .whereType<String>()
                       .any((text) => text.toLowerCase().contains(query));
-              return filterMatches && assignmentMatches && textMatches;
+              return filterMatches &&
+                  assignmentMatches &&
+                  dateMatches &&
+                  textMatches;
             }).toList()..sort(
               (a, b) =>
                   _dateValue(b.updatedAt ?? b.createdAt)
@@ -601,6 +673,34 @@ class _TaskManagementTab extends StatelessWidget {
                 ],
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (dateFilter != null) ...[
+                    Flexible(
+                      child: Text(
+                        _formatDateRange(
+                          dateFilter!.startDate,
+                          dateFilter!.endDate,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  TextButton.icon(
+                    onPressed: onOpenDateFilter,
+                    icon: const Icon(Icons.calendar_month_outlined, size: 19),
+                    label: const Text('Filter by Date'),
+                  ),
+                ],
+              ),
+            ),
             if (onlyUnassigned)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -632,6 +732,7 @@ class _TaskManagementTab extends StatelessWidget {
                       itemBuilder: (context, index) => _TaskCard(
                         task: tasks[index],
                         dashboard: dashboard,
+                        showAssignmentDetails: false,
                         onTap: () => onOpenTask(tasks[index]),
                       ),
                     ),
@@ -639,6 +740,307 @@ class _TaskManagementTab extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+enum _CalendarSelectionMode { singleDate, dateRange }
+
+class _TaskDateFilterDialog extends StatefulWidget {
+  const _TaskDateFilterDialog({this.initialFilter});
+
+  final _TaskDateFilter? initialFilter;
+
+  @override
+  State<_TaskDateFilterDialog> createState() => _TaskDateFilterDialogState();
+}
+
+class _TaskDateFilterDialogState extends State<_TaskDateFilterDialog> {
+  late _CalendarSelectionMode _mode;
+  late DateTime _displayedMonth;
+  DateTime? _startDate;
+  DateTime? _endDate;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialFilter;
+    _mode = initial != null && initial.startDate != initial.endDate
+        ? _CalendarSelectionMode.dateRange
+        : _CalendarSelectionMode.singleDate;
+    _startDate = initial?.startDate;
+    _endDate = initial?.endDate;
+    final initialDate = initial?.startDate ?? DateTime.now();
+    _displayedMonth = DateTime(initialDate.year, initialDate.month);
+  }
+
+  void _selectDate(DateTime date) {
+    setState(() {
+      if (_mode == _CalendarSelectionMode.singleDate) {
+        _startDate = date;
+        _endDate = date;
+      } else if (_startDate == null || _endDate != null) {
+        _startDate = date;
+        _endDate = null;
+      } else if (date.isBefore(_startDate!)) {
+        _endDate = _startDate;
+        _startDate = date;
+      } else {
+        _endDate = date;
+      }
+    });
+  }
+
+  void _changeMonth(int offset) {
+    final nextMonth = DateTime(
+      _displayedMonth.year,
+      _displayedMonth.month + offset,
+    );
+    if (nextMonth.year < 2000 || nextMonth.year > 2100) return;
+    setState(() => _displayedMonth = nextMonth);
+  }
+
+  bool get _canApply =>
+      _startDate != null &&
+      (_mode == _CalendarSelectionMode.singleDate || _endDate != null);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final now = _dateOnly(DateTime.now());
+    final firstOfMonth = DateTime(
+      _displayedMonth.year,
+      _displayedMonth.month,
+      1,
+    );
+    final offset = firstOfMonth.weekday % 7;
+    final daysInMonth = DateTime(
+      _displayedMonth.year,
+      _displayedMonth.month + 1,
+      0,
+    ).day;
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 430),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Filter by Date',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close calendar',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              SegmentedButton<_CalendarSelectionMode>(
+                segments: const [
+                  ButtonSegment(
+                    value: _CalendarSelectionMode.singleDate,
+                    label: Text('Single date'),
+                  ),
+                  ButtonSegment(
+                    value: _CalendarSelectionMode.dateRange,
+                    label: Text('Date range'),
+                  ),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (selection) {
+                  setState(() {
+                    _mode = selection.first;
+                    if (_mode == _CalendarSelectionMode.singleDate &&
+                        _startDate != null) {
+                      _endDate = _startDate;
+                    } else if (_mode == _CalendarSelectionMode.dateRange) {
+                      _endDate = null;
+                    }
+                  });
+                },
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Previous month',
+                    onPressed: () => _changeMonth(-1),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Expanded(
+                    child: Text(
+                      '${_monthName(_displayedMonth.month)} ${_displayedMonth.year}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Next month',
+                    onPressed: () => _changeMonth(1),
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ),
+              Row(
+                children: const ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day) {
+                  return Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Text(
+                          day,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: 42,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 7,
+                  childAspectRatio: 1.15,
+                ),
+                itemBuilder: (context, index) {
+                  final dayNumber = index - offset + 1;
+                  final inMonth = dayNumber >= 1 && dayNumber <= daysInMonth;
+                  if (!inMonth) return const SizedBox.shrink();
+                  final date = DateTime(
+                    _displayedMonth.year,
+                    _displayedMonth.month,
+                    dayNumber,
+                  );
+                  final isStart =
+                      _startDate != null && _sameDate(date, _startDate!);
+                  final isEnd = _endDate != null && _sameDate(date, _endDate!);
+                  final isSelectedDate =
+                      _mode == _CalendarSelectionMode.singleDate && isStart;
+                  final isRangeEndpoint =
+                      _mode == _CalendarSelectionMode.dateRange &&
+                      (isStart || isEnd);
+                  final inRange =
+                      _mode == _CalendarSelectionMode.dateRange &&
+                      _startDate != null &&
+                      _endDate != null &&
+                      !date.isBefore(_startDate!) &&
+                      !date.isAfter(_endDate!);
+                  final isToday = _sameDate(date, now);
+                  final selected = isSelectedDate || isRangeEndpoint;
+                  return Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Material(
+                      color: selected
+                          ? theme.colorScheme.primary
+                          : inRange
+                          ? theme.colorScheme.primaryContainer
+                          : Colors.transparent,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => _selectDate(date),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: isToday
+                                ? Border.all(
+                                    color: theme.colorScheme.primary,
+                                    width: 1.5,
+                                  )
+                                : null,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '$dayNumber',
+                            style: TextStyle(
+                              color: selected
+                                  ? theme.colorScheme.onPrimary
+                                  : theme.colorScheme.onSurface,
+                              fontWeight: selected || isToday
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (_mode == _CalendarSelectionMode.dateRange &&
+                  _startDate != null &&
+                  _endDate == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Select an end date to apply the range.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 4,
+                  children: [
+                    if (widget.initialFilter != null)
+                      TextButton(
+                        onPressed: () => Navigator.pop(
+                          context,
+                          const _TaskDateFilterDialogResult.cleared(),
+                        ),
+                        child: const Text('Clear Filter'),
+                      ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: !_canApply
+                          ? null
+                          : () {
+                              final start = _dateOnly(_startDate!);
+                              final end =
+                                  _mode == _CalendarSelectionMode.singleDate
+                                  ? start
+                                  : _dateOnly(_endDate!);
+                              Navigator.pop(
+                                context,
+                                _TaskDateFilterDialogResult.applied(
+                                  _TaskDateFilter(
+                                    startDate: start,
+                                    endDate: end,
+                                  ),
+                                ),
+                              );
+                            },
+                      child: const Text('Apply'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -941,11 +1343,13 @@ class _TaskCard extends StatelessWidget {
     required this.task,
     required this.dashboard,
     required this.onTap,
+    this.showAssignmentDetails = true,
   });
 
   final TaskRecord task;
   final SupervisorDashboardSnapshot dashboard;
   final VoidCallback onTap;
+  final bool showAssignmentDetails;
 
   @override
   Widget build(BuildContext context) {
@@ -1002,19 +1406,22 @@ class _TaskCard extends StatelessWidget {
                 text:
                     '${_capitalize(task.priority ?? 'Unspecified')} priority · Created ${_formatDate(task.createdAt)}',
               ),
-              const Divider(height: 18),
-              _InfoLine(
-                icon: Icons.engineering_outlined,
-                text: 'Field workers: ${_names(workers)}',
-              ),
-              _InfoLine(
-                icon: Icons.groups_outlined,
-                text: 'Crew leader: ${leader?.displayName ?? 'Not assigned'}',
-              ),
-              _InfoLine(
-                icon: Icons.fact_check_outlined,
-                text: 'Inspector: ${inspector?.displayName ?? 'Not assigned'}',
-              ),
+              if (showAssignmentDetails) ...[
+                const Divider(height: 18),
+                _InfoLine(
+                  icon: Icons.engineering_outlined,
+                  text: 'Field workers: ${_names(workers)}',
+                ),
+                _InfoLine(
+                  icon: Icons.groups_outlined,
+                  text: 'Crew leader: ${leader?.displayName ?? 'Not assigned'}',
+                ),
+                _InfoLine(
+                  icon: Icons.fact_check_outlined,
+                  text:
+                      'Inspector: ${inspector?.displayName ?? 'Not assigned'}',
+                ),
+              ],
             ],
           ),
         ),
@@ -1024,9 +1431,14 @@ class _TaskCard extends StatelessWidget {
 }
 
 class SupervisorCreateTaskPage extends StatefulWidget {
-  const SupervisorCreateTaskPage({super.key, required this.service});
+  const SupervisorCreateTaskPage({
+    super.key,
+    required this.service,
+    required this.onBackPressed,
+  });
 
   final SupervisorDashboardService service;
+  final VoidCallback onBackPressed;
 
   @override
   State<SupervisorCreateTaskPage> createState() =>
@@ -1034,10 +1446,10 @@ class SupervisorCreateTaskPage extends StatefulWidget {
 }
 
 class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final _formKey = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _department = TextEditingController();
-  final _serviceType = TextEditingController();
   final _taskType = TextEditingController();
   final _address = TextEditingController();
   final _description = TextEditingController();
@@ -1051,7 +1463,6 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
   void dispose() {
     _title.dispose();
     _department.dispose();
-    _serviceType.dispose();
     _taskType.dispose();
     _address.dispose();
     _description.dispose();
@@ -1091,7 +1502,6 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
       final createdTask = await widget.service.createTask(
         title: _title.text.trim(),
         department: _department.text.trim(),
-        serviceType: _serviceType.text.trim(),
         taskType: _taskType.text.trim(),
         address: _address.text.trim(),
         description: _description.text.trim().isEmpty
@@ -1121,7 +1531,20 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Create task')),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+        onBackPressed: widget.onBackPressed,
+      ),
+      endDrawer: PrawahNavigationDrawer(
+        items: [
+          PrawahDrawerItem(
+            label: 'Home',
+            icon: Icons.space_dashboard_outlined,
+            onTap: widget.onBackPressed,
+          ),
+        ],
+      ),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -1147,13 +1570,6 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
               key: const Key('create-task-department'),
               controller: _department,
               label: 'Department',
-              maxLength: 150,
-              validator: (value) => _validateRequired(value, 150),
-            ),
-            _TaskInputField(
-              key: const Key('create-task-service-type'),
-              controller: _serviceType,
-              label: 'Service type',
               maxLength: 150,
               validator: (value) => _validateRequired(value, 150),
             ),
@@ -1284,12 +1700,14 @@ class SupervisorTaskDetailsPage extends StatefulWidget {
     required this.dashboard,
     required this.service,
     required this.onSaved,
+    required this.onBackPressed,
   });
 
   final TaskRecord task;
   final SupervisorDashboardSnapshot dashboard;
   final SupervisorDashboardService service;
   final Future<void> Function() onSaved;
+  final VoidCallback onBackPressed;
 
   @override
   State<SupervisorTaskDetailsPage> createState() =>
@@ -1297,6 +1715,7 @@ class SupervisorTaskDetailsPage extends StatefulWidget {
 }
 
 class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   SupervisorTaskDetails? _details;
   bool _isLoading = true;
   bool _isSaving = false;
@@ -1466,6 +1885,14 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
   }
 
   Future<void> _saveAssignments() async {
+    final taskStatus = _status(_details?.task ?? widget.task);
+    if (_isFinalStatus(taskStatus)) {
+      setState(() {
+        _error = 'Assignments cannot be changed after a task is completed.';
+      });
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1519,8 +1946,24 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
         for (final person in details.people) person.id: person,
     };
     final submitted = _isSubmitted(details?.task ?? widget.task);
+    final assignmentsLocked = _isFinalStatus(
+      _status(details?.task ?? widget.task),
+    );
     return Scaffold(
-      appBar: AppBar(title: const Text('Task details & assignments')),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+        onBackPressed: widget.onBackPressed,
+      ),
+      endDrawer: PrawahNavigationDrawer(
+        items: [
+          PrawahDrawerItem(
+            label: 'Home',
+            icon: Icons.space_dashboard_outlined,
+            onTap: widget.onBackPressed,
+          ),
+        ],
+      ),
       body: _isLoading && details == null
           ? const Center(child: CircularProgressIndicator())
           : _error != null && details == null
@@ -1537,11 +1980,14 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
                 const SizedBox(height: 12),
                 _AssignmentCard(
                   title: 'Field workers',
-                  subtitle: _workerIds.isEmpty
+                  subtitle: assignmentsLocked
+                      ? 'Locked because this task is finalized'
+                      : _workerIds.isEmpty
                       ? 'No field workers assigned'
                       : '${_workerIds.length} assigned',
                   icon: Icons.engineering_outlined,
-                  onPressed: _selectWorkers,
+                  enabled: !assignmentsLocked,
+                  onPressed: assignmentsLocked ? null : _selectWorkers,
                   child: Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -1559,29 +2005,36 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
                 const SizedBox(height: 10),
                 _AssignmentCard(
                   title: 'Crew leader',
-                  subtitle:
-                      people[_crewLeaderId]?.municipalId ??
-                      'One crew leader can be assigned',
+                  subtitle: assignmentsLocked
+                      ? 'Locked because this task is finalized'
+                      : people[_crewLeaderId]?.municipalId ??
+                            'One crew leader can be assigned',
                   icon: Icons.groups_outlined,
-                  onPressed: () async {
-                    final candidates = widget.dashboard.workforce
-                        .where(
-                          (person) =>
-                              person.role == UserRole.crewLeader &&
-                              (person.access || person.id == _crewLeaderId),
-                        )
-                        .toList();
-                    final result = await _selectOne(
-                      title: 'Select crew leader',
-                      people: candidates,
-                      selectedId: _crewLeaderId,
-                    );
-                    if (result != null && mounted) {
-                      setState(
-                        () => _crewLeaderId = result.isEmpty ? null : result,
-                      );
-                    }
-                  },
+                  enabled: !assignmentsLocked,
+                  onPressed: assignmentsLocked
+                      ? null
+                      : () async {
+                          final candidates = widget.dashboard.workforce
+                              .where(
+                                (person) =>
+                                    person.role == UserRole.crewLeader &&
+                                    (person.access ||
+                                        person.id == _crewLeaderId),
+                              )
+                              .toList();
+                          final result = await _selectOne(
+                            title: 'Select crew leader',
+                            people: candidates,
+                            selectedId: _crewLeaderId,
+                          );
+                          if (result != null && mounted) {
+                            setState(
+                              () => _crewLeaderId = result.isEmpty
+                                  ? null
+                                  : result,
+                            );
+                          }
+                        },
                   child: _PersonPill(
                     name: people[_crewLeaderId]?.displayName ?? 'Unassigned',
                   ),
@@ -1589,12 +2042,14 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
                 const SizedBox(height: 10),
                 _AssignmentCard(
                   title: 'Inspector',
-                  subtitle: submitted
+                  subtitle: assignmentsLocked
+                      ? 'Locked because this task is finalized'
+                      : submitted
                       ? 'Available after team submission'
                       : 'Locked until the team submits this task',
                   icon: Icons.fact_check_outlined,
-                  enabled: submitted,
-                  onPressed: submitted
+                  enabled: !assignmentsLocked && submitted,
+                  onPressed: !assignmentsLocked && submitted
                       ? () async {
                           final candidates = widget.dashboard.workforce
                               .where(
@@ -1633,7 +2088,9 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
                     ),
                   ),
                 FilledButton.icon(
-                  onPressed: _isSaving ? null : _saveAssignments,
+                  onPressed: _isSaving || assignmentsLocked
+                      ? null
+                      : _saveAssignments,
                   icon: _isSaving
                       ? const SizedBox(
                           width: 18,
@@ -2420,6 +2877,86 @@ String _names(List<SupervisorPerson> people) {
 
 DateTime _dateValue(String? value) =>
     DateTime.tryParse(value ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
+
+bool _taskMatchesDateFilter(TaskRecord task, _TaskDateFilter? filter) {
+  if (filter == null) return true;
+  final date = _taskFilterDate(task);
+  return date != null &&
+      !date.isBefore(filter.startDate) &&
+      !date.isAfter(filter.endDate);
+}
+
+DateTime? _taskFilterDate(TaskRecord task) {
+  final createdAt = DateTime.tryParse(task.createdAt ?? '');
+  if (createdAt != null) return _dateOnly(createdAt.toLocal());
+
+  final dateOnly = task.dueDate?.trim();
+  if (dateOnly != null && dateOnly.isNotEmpty) {
+    final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(dateOnly);
+    if (match != null) {
+      final year = int.parse(match.group(1)!);
+      final month = int.parse(match.group(2)!);
+      final day = int.parse(match.group(3)!);
+      final parsedDate = DateTime(year, month, day);
+      if (parsedDate.year == year &&
+          parsedDate.month == month &&
+          parsedDate.day == day) {
+        return parsedDate;
+      }
+    }
+  }
+
+  final dueAt = DateTime.tryParse(task.dueAt ?? '');
+  if (dueAt != null) return _dateOnly(dueAt.toLocal());
+  return null;
+}
+
+DateTime _dateOnly(DateTime date) => DateTime(date.year, date.month, date.day);
+
+bool _sameDate(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+String _monthName(int month) => const [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+][month - 1];
+
+String _formatDateRange(DateTime startDate, DateTime endDate) {
+  if (_sameDate(startDate, endDate)) {
+    return '${startDate.day} ${_shortMonthName(startDate.month)} ${startDate.year}';
+  }
+  if (startDate.year == endDate.year && startDate.month == endDate.month) {
+    return '${startDate.day} ${_shortMonthName(startDate.month)} – '
+        '${endDate.day} ${_shortMonthName(endDate.month)} ${endDate.year}';
+  }
+  return '${startDate.day} ${_shortMonthName(startDate.month)} ${startDate.year} – '
+      '${endDate.day} ${_shortMonthName(endDate.month)} ${endDate.year}';
+}
+
+String _shortMonthName(int month) => const [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+][month - 1];
 
 String _formatDate(String? value) {
   final parsed = DateTime.tryParse(value ?? '');

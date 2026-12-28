@@ -64,6 +64,16 @@ flutter:
   assets:
     - assets/images/prawah_saarthi_logo.png
 
+  fonts:
+    - family: PT Serif
+      fonts:
+        - asset: assets/fonts/PT_Serif-Italic.ttf
+          style: italic
+          weight: 400
+        - asset: assets/fonts/PT_Serif-BoldItalic.ttf
+          style: italic
+          weight: 700
+
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
 

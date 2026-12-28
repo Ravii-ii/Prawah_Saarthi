@@ -11,7 +11,6 @@ abstract interface class SupervisorDashboardService {
   Future<TaskRecord> createTask({
     required String title,
     required String department,
-    required String serviceType,
     required String taskType,
     required String address,
     required String priority,
@@ -70,7 +69,6 @@ class SupabaseSupervisorDashboardService implements SupervisorDashboardService {
   Future<TaskRecord> createTask({
     required String title,
     required String department,
-    required String serviceType,
     required String taskType,
     required String address,
     required String priority,
@@ -84,7 +82,6 @@ class SupabaseSupervisorDashboardService implements SupervisorDashboardService {
         'action': 'supervisor_create_task',
         'title': title,
         'department': department,
-        'service_type': serviceType,
         'task_type': taskType,
         'address': address,
         'priority': priority,

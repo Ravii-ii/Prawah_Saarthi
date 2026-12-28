@@ -24,6 +24,11 @@ void main() {
       );
 
       expect(find.text('Prawah Saarthi'), findsOneWidget);
+      final loginTitle = tester.widget<Text>(find.text('Prawah Saarthi'));
+      expect(loginTitle.style?.fontFamily, 'PT Serif');
+      expect(loginTitle.style?.fontSize, 22);
+      expect(loginTitle.style?.fontWeight, FontWeight.w700);
+      expect(loginTitle.style?.fontStyle, FontStyle.italic);
       expect(_passwordField(tester).obscureText, isTrue);
 
       await tester.ensureVisible(find.byKey(const Key('login-button')));
@@ -113,6 +118,8 @@ void main() {
     expect(authenticationService.lastIdentity, 'WRK-001');
     expect(authenticationService.lastPassword, '  pass  ');
 
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
     expect(find.byType(LoginPage), findsOneWidget);
@@ -147,7 +154,9 @@ void main() {
     await internetConnection.dispose();
   });
 
-  testWidgets('worker sees assigned task and crew leader', (tester) async {
+  testWidgets('worker task cards hide team names and show status chips', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -229,7 +238,16 @@ void main() {
     expect(find.textContaining('Completed includes Verified'), findsNothing);
     expect(find.text('Clear blocked drain'), findsOneWidget);
     expect(find.text('Due: 29/12/2026 00:00'), findsOneWidget);
-    expect(find.text('Crew leader: Ravi Singh'), findsOneWidget);
+    expect(find.text('Crew leader: Ravi Singh'), findsNothing);
+    expect(find.text('Status: Blocked'), findsNothing);
+    expect(find.text('Blocked'), findsOneWidget);
+    await tester.ensureVisible(find.text('Priority: High'));
+    expect(
+      (tester.getCenter(find.text('Priority: High')).dy -
+              tester.getCenter(find.text('View Details')).dy)
+          .abs(),
+      lessThan(24),
+    );
     expect(find.text('1'), findsNWidgets(2));
     expect(find.text('0'), findsOneWidget);
     expect(taskService.dashboardLoadCount, 1);
@@ -311,14 +329,24 @@ void main() {
         access: true,
       ),
     ];
+    final today = DateTime.now();
+    final yesterday = today.subtract(const Duration(days: 1));
+    final yesterdayDueDate =
+        '${yesterday.year.toString().padLeft(4, '0')}-'
+        '${yesterday.month.toString().padLeft(2, '0')}-'
+        '${yesterday.day.toString().padLeft(2, '0')}';
+    final middleOfMonthDueDate =
+        '${today.year.toString().padLeft(4, '0')}-'
+        '${today.month.toString().padLeft(2, '0')}-15';
     final snapshot = SupervisorDashboardSnapshot(
-      tasks: const [
+      tasks: [
         TaskRecord(
           taskId: 'TASK-NEW',
           title: 'Unassigned street repair',
           address: '12 Main Road',
           status: 'created',
-          createdAt: '2026-12-28T09:00:00Z',
+          createdAt: DateTime(today.year, today.month, 1, 12).toIso8601String(),
+          dueDate: middleOfMonthDueDate,
         ),
         TaskRecord(
           taskId: 'TASK-BLOCKED',
@@ -326,7 +354,7 @@ void main() {
           address: '14 Main Road',
           status: 'blocked',
           assignedCrewLeaderId: 'leader-1',
-          createdAt: '2026-12-27T09:00:00Z',
+          dueDate: yesterdayDueDate,
         ),
       ],
       workforce: workforce,
@@ -367,7 +395,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Supervisor Dashboard · Home'), findsOneWidget);
+    expect(find.text('Prawah Sarthi'), findsOneWidget);
+    final appBarTitle = tester.widget<Text>(find.text('Prawah Sarthi'));
+    expect(appBarTitle.style?.fontFamily, 'PT Serif');
+    expect(appBarTitle.style?.fontSize, 22);
+    expect(appBarTitle.style?.fontWeight, FontWeight.w700);
+    expect(appBarTitle.style?.fontStyle, FontStyle.italic);
     expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
     expect(find.text('Awaiting assignment'), findsOneWidget);
     expect(find.text('Unassigned street repair'), findsOneWidget);
@@ -376,10 +409,76 @@ void main() {
     await tester.tap(find.text('Tasks'));
     await tester.pumpAndSettle();
     expect(find.text('Blocked'), findsWidgets);
+    await tester.tap(find.text('Filter by Date'));
+    await tester.pumpAndSettle();
+    expect(find.text('Filter by Date'), findsNWidgets(2));
+    await tester.tap(find.text('Date range'));
+    await tester.pumpAndSettle();
+    final applyButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Apply'),
+    );
+    expect(applyButton.onPressed, isNull);
+    await tester.tap(find.text('1'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('2'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'))
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.pumpAndSettle();
+    final abbreviatedMonth = const [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ][today.month - 1];
+    expect(
+      find.text('1 $abbreviatedMonth – 2 $abbreviatedMonth ${today.year}'),
+      findsOneWidget,
+    );
+    expect(find.text('Unassigned street repair'), findsOneWidget);
+    await tester.tap(find.text('Filter by Date').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear Filter'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear blocked drain'), findsOneWidget);
+    await tester.tap(find.text('Filter by Date'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 $abbreviatedMonth ${today.year}'), findsOneWidget);
+    await tester.tap(find.text('Filter by Date'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear Filter'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear blocked drain'), findsOneWidget);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Blocked'));
     await tester.pumpAndSettle();
     expect(find.text('Clear blocked drain'), findsOneWidget);
     expect(find.text('Unassigned street repair'), findsNothing);
+    expect(find.textContaining('Field workers:'), findsNothing);
+    expect(find.textContaining('Crew leader:'), findsNothing);
+    expect(find.textContaining('Inspector:'), findsNothing);
 
     await tester.tap(find.text('Workforce'));
     await tester.pumpAndSettle();
@@ -406,13 +505,6 @@ void main() {
         matching: find.byType(TextFormField),
       ),
       'Public Works',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('create-task-service-type')),
-        matching: find.byType(TextFormField),
-      ),
-      'Road Maintenance',
     );
     await tester.enterText(
       find.descendant(
@@ -486,8 +578,10 @@ void main() {
 
     expect(
       find.text('Workers: Mina Patel, Dev Kumar, Rani Shah'),
-      findsOneWidget,
+      findsNothing,
     );
+    expect(find.text('Mina Patel'), findsNothing);
+    expect(find.text('In Progress'), findsOneWidget);
     expect(find.text('Crew Leader'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -549,8 +643,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Crew leader: Ravi Singh'), findsOneWidget);
-    expect(find.text('Status: Inspection Pending'), findsOneWidget);
+    expect(find.text('Crew leader: Ravi Singh'), findsNothing);
+    expect(find.text('Status: Inspection Pending'), findsNothing);
+    expect(find.text('Inspection'), findsOneWidget);
     await tester.ensureVisible(find.text('View Details'));
     await tester.tap(find.text('View Details'));
     await tester.pumpAndSettle();
@@ -1021,7 +1116,6 @@ class _FakeSupervisorDashboardService implements SupervisorDashboardService {
   Future<TaskRecord> createTask({
     required String title,
     required String department,
-    required String serviceType,
     required String taskType,
     required String address,
     required String priority,
@@ -1033,7 +1127,6 @@ class _FakeSupervisorDashboardService implements SupervisorDashboardService {
       taskId: 'TASK-CREATED-${snapshot.tasks.length}',
       title: title,
       department: department,
-      serviceType: serviceType,
       taskType: taskType,
       address: address,
       priority: priority,

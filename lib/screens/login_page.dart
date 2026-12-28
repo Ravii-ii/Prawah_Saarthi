@@ -260,10 +260,13 @@ class _LoginPageState extends State<LoginPage> {
                   Text(
                     'Prawah Saarthi',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      color: const Color(0xFF173B4A),
+                    style: const TextStyle(
+                      fontFamily: 'PT Serif',
+                      fontSize: 22,
                       fontWeight: FontWeight.w700,
-                      letterSpacing: -0.5,
+                      fontStyle: FontStyle.italic,
+                      height: 1,
+                      color: Color(0xFF173B4A),
                     ),
                   ),
                   const SizedBox(height: 6),

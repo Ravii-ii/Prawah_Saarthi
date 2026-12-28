@@ -46,7 +46,7 @@ class MyApp extends StatelessWidget {
     super.key,
     this.authenticationService,
     this.taskDashboardService,
-    this.supervisorDashboardService,
+    this.supervisorDashboardService,mo
   });
 
   final AuthenticationService? authenticationService;

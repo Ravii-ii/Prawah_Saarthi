@@ -11,6 +11,7 @@ import '../services/task_dashboard_service.dart';
 import 'login_page.dart';
 import 'supervisor_dashboard_page.dart';
 import 'task_details_page.dart';
+import '../widgets/prawah_navigation.dart';
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
@@ -29,6 +30,7 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late final StreamSubscription<void> _signedOutSubscription;
   bool _isSigningOut = false;
   bool _returningToLogin = false;
@@ -247,9 +249,16 @@ class _DashboardPageState extends State<DashboardPage> {
           crewLeaderContact: employeeTask?.crewLeaderContact,
           crewLeaderName: employeeTask?.crewLeaderName,
           inspectorId: employeeTask?.inspectorId,
+          onBackPressed: _returnToDashboardHome,
         ),
       ),
     );
+  }
+
+  void _returnToDashboardHome() {
+    Navigator.of(context).pop();
+    if (!mounted) return;
+    setState(() => _selectedTab = 0);
   }
 
   Future<void> _signOut() async {
@@ -313,7 +322,19 @@ class _DashboardPageState extends State<DashboardPage> {
 
     if (_isProfileLoading && _employeeProfile == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Prawah Saarthi')),
+        key: _scaffoldKey,
+        appBar: PrawahAppBar(
+          onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+        ),
+        endDrawer: PrawahNavigationDrawer(
+          items: [
+            PrawahDrawerItem(
+              label: _isSigningOut ? 'Signing out...' : 'Sign out',
+              icon: Icons.logout,
+              onTap: _isSigningOut ? () {} : _signOut,
+            ),
+          ],
+        ),
         body: const Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -342,31 +363,46 @@ class _DashboardPageState extends State<DashboardPage> {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Prawah Saarthi'),
-        actions: [
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: _openNotifications,
-            icon: const Icon(Icons.notifications_none),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: PrawahNavigationDrawer(
+        items: [
+          PrawahDrawerItem(
+            label: 'Dashboard',
+            icon: Icons.space_dashboard_outlined,
+            selected: _selectedTab == 0,
+            onTap: () => setState(() => _selectedTab = 0),
           ),
-          IconButton(
-            tooltip: 'Profile',
-            onPressed: () => setState(() => _selectedTab = 3),
-            icon: const Icon(Icons.account_circle_outlined),
+          PrawahDrawerItem(
+            label: 'Tasks',
+            icon: Icons.assignment_outlined,
+            selected: _selectedTab == 1,
+            onTap: () => setState(() => _selectedTab = 1),
           ),
-          TextButton.icon(
-            onPressed: _isSigningOut ? null : _signOut,
-            icon: _isSigningOut
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.logout),
-            label: const Text('Sign out'),
+          PrawahDrawerItem(
+            label: 'Map',
+            icon: Icons.map_outlined,
+            selected: _selectedTab == 2,
+            onTap: () => setState(() => _selectedTab = 2),
           ),
-          const SizedBox(width: 8),
+          PrawahDrawerItem(
+            label: 'Profile',
+            icon: Icons.person_outline,
+            selected: _selectedTab == 3,
+            onTap: () => setState(() => _selectedTab = 3),
+          ),
+          PrawahDrawerItem(
+            label: 'Notifications',
+            icon: Icons.notifications_none,
+            onTap: _openNotifications,
+          ),
+          PrawahDrawerItem(
+            label: _isSigningOut ? 'Signing out...' : 'Sign out',
+            icon: Icons.logout,
+            onTap: _isSigningOut ? () {} : _signOut,
+          ),
         ],
       ),
       body: Column(
@@ -778,6 +814,7 @@ class _TaskCard extends StatelessWidget {
         role == UserRole.inspector && normalizedStatus == 'submitted'
         ? 'inspection_pending'
         : task.status;
+    final statusLabel = _formatEmployeeTaskStatus(displayStatus, role: role);
     return Card(
       color: Colors.white,
       elevation: 0,
@@ -794,13 +831,29 @@ class _TaskCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                task.title?.isNotEmpty == true ? task.title! : task.taskId,
-                style: const TextStyle(
-                  color: Color(0xFF173B4A),
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      task.title?.isNotEmpty == true
+                          ? task.title!
+                          : task.taskId,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFF173B4A),
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _EmployeeTaskStatusChip(
+                    label: statusLabel,
+                    status: displayStatus,
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               _TaskInfoLine(
@@ -814,52 +867,64 @@ class _TaskCard extends StatelessWidget {
                 icon: Icons.event_outlined,
                 label: 'Due: ${_formatTaskDate(task.dueDate ?? task.dueAt)}',
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 12,
-                runSpacing: 7,
+              const SizedBox(height: 2),
+              Row(
                 children: [
-                  _TaskInfoLine(
-                    icon: Icons.flag_outlined,
-                    label: 'Priority: ${_formatLabel(task.priority)}',
+                  Expanded(
+                    child: _TaskInfoLine(
+                      icon: Icons.flag_outlined,
+                      label: 'Priority: ${_formatLabel(task.priority)}',
+                    ),
                   ),
-                  _TaskInfoLine(
-                    icon: Icons.circle_outlined,
-                    label: 'Status: ${_formatLabel(displayStatus)}',
+                  TextButton.icon(
+                    onPressed: onTap,
+                    icon: const Icon(Icons.open_in_new),
+                    label: const Text('View Details'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   ),
                 ],
               ),
-              if (role == UserRole.fieldWorker ||
-                  role == UserRole.inspector) ...[
-                const SizedBox(height: 7),
-                _TaskInfoLine(
-                  icon: Icons.groups_outlined,
-                  label: entry.crewLeaderAssigned
-                      ? 'Crew leader: '
-                            '${entry.crewLeaderName ?? 'Details unavailable'}'
-                      : 'Crew leader: Not assigned',
-                ),
-              ],
-              if (role == UserRole.crewLeader) ...[
-                const SizedBox(height: 7),
-                _TaskInfoLine(
-                  icon: Icons.people_outline,
-                  label: entry.workerNames.isEmpty
-                      ? 'Workers: None assigned'
-                      : 'Workers: ${entry.workerNames.join(', ')}',
-                ),
-              ],
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: onTap,
-                  icon: const Icon(Icons.open_in_new),
-                  label: const Text('View Details'),
-                ),
-              ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmployeeTaskStatusChip extends StatelessWidget {
+  const _EmployeeTaskStatusChip({required this.label, required this.status});
+
+  final String label;
+  final String? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final normalized = (status ?? '').trim().toLowerCase().replaceAll(
+      RegExp(r'[\s-]+'),
+      '_',
+    );
+    final color = switch (normalized) {
+      'completed' || 'verified' || 'closed' => const Color(0xFF39805A),
+      'inspection_pending' || 'submitted' => const Color(0xFF7963A7),
+      'in_progress' => const Color(0xFF347F8C),
+      _ => const Color(0xFF596D83),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );
@@ -972,6 +1037,21 @@ String _formatLabel(String? value) {
             : '${word[0].toUpperCase()}${word.substring(1).toLowerCase()}',
       )
       .join(' ');
+}
+
+String _formatEmployeeTaskStatus(String? status, {required UserRole role}) {
+  final normalized = (status ?? '').trim().toLowerCase().replaceAll(
+    RegExp(r'[\s-]+'),
+    '_',
+  );
+  if (role == UserRole.inspector &&
+      (normalized == 'inspection_pending' || normalized == 'submitted')) {
+    return 'Inspection';
+  }
+  if (const {'completed', 'verified', 'closed'}.contains(normalized)) {
+    return 'Completed';
+  }
+  return _formatLabel(status);
 }
 
 class _ProfileTab extends StatelessWidget {

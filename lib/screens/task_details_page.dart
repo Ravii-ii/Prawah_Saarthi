@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import '../models/task_dashboard_data.dart';
 import '../models/user_role.dart';
 import '../services/task_dashboard_service.dart';
+import '../widgets/prawah_navigation.dart';
 
 class TaskDetailsPage extends StatefulWidget {
   const TaskDetailsPage({
@@ -23,6 +24,7 @@ class TaskDetailsPage extends StatefulWidget {
     this.crewLeaderContact,
     this.crewLeaderName,
     this.inspectorId,
+    this.onBackPressed,
   });
 
   final String taskId;
@@ -33,12 +35,14 @@ class TaskDetailsPage extends StatefulWidget {
   final EmployeeContact? crewLeaderContact;
   final String? crewLeaderName;
   final String? inspectorId;
+  final VoidCallback? onBackPressed;
 
   @override
   State<TaskDetailsPage> createState() => _TaskDetailsPageState();
 }
 
 class _TaskDetailsPageState extends State<TaskDetailsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   static DateTime? _lastNominatimRequestAt;
 
   TaskRecord? _task;
@@ -57,6 +61,15 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   final TextEditingController _inspectionRemarksController =
       TextEditingController();
   final ScrollController _pageScrollController = ScrollController();
+
+  void _goToHome() {
+    final onBackPressed = widget.onBackPressed;
+    if (onBackPressed != null) {
+      onBackPressed();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
 
   @override
   void initState() {
@@ -619,12 +632,19 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _task?.title?.trim().isNotEmpty == true
-              ? _task!.title!.trim()
-              : 'Task details',
-        ),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+        onBackPressed: _goToHome,
+      ),
+      endDrawer: PrawahNavigationDrawer(
+        items: [
+          PrawahDrawerItem(
+            label: 'Home',
+            icon: Icons.space_dashboard_outlined,
+            onTap: _goToHome,
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
