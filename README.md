@@ -79,6 +79,32 @@ Before deploying workflow changes, apply the migrations in
 The server action validates the authenticated employee, crew-leader assignment,
 status transition, and required GPS evidence metadata.
 
+## Leave request management
+
+The employee leave screen lets field workers, crew leaders, and inspectors
+submit and view their own leave requests. Supervisors can review requests from
+the Leave Requests item in the hamburger menu. Employee history and supervisor
+counts refresh from Supabase Realtime; decisions are made through the
+authenticated `login-with-municipal-id` Edge Function and an atomic,
+service-role-only database function.
+
+Before using this feature, apply
+`supabase/migrations/20261229000000_leave_request_management.sql` to the linked
+Supabase project and deploy the updated `login-with-municipal-id` Edge Function.
+From the project root, after linking the project, run:
+
+```sh
+supabase db push
+supabase functions deploy login-with-municipal-id
+```
+
+The migration adds `public.leave_requests`, its indexes and update timestamp
+trigger, employee/supervisor RLS policies, the protected supervisor review
+function, and Realtime publication membership. Employees can insert only their
+own pending requests and cannot update or delete requests; only an active
+supervisor can make a one-time approval or rejection. Employee names, roles,
+and municipal IDs are read from the existing `public.users` profile table.
+
 A few resources to get you started if this is your first Flutter project:
 
 - [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)

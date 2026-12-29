@@ -6,9 +6,11 @@ import '../models/task_dashboard_data.dart';
 import '../models/supervisor_dashboard_data.dart';
 import '../models/user_role.dart';
 import '../services/authentication_service.dart';
+import '../services/leave_request_service.dart';
 import '../services/supervisor_dashboard_service.dart';
 import '../services/task_dashboard_service.dart';
 import 'login_page.dart';
+import 'employee_leave_requests_page.dart';
 import 'supervisor_dashboard_page.dart';
 import 'task_details_page.dart';
 import '../widgets/prawah_navigation.dart';
@@ -19,11 +21,13 @@ class DashboardPage extends StatefulWidget {
     required this.authenticationService,
     this.taskDashboardService,
     this.supervisorDashboardService,
+    this.leaveRequestService,
   });
 
   final AuthenticationService authenticationService;
   final TaskDashboardService? taskDashboardService;
   final SupervisorDashboardService? supervisorDashboardService;
+  final LeaveRequestService? leaveRequestService;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -296,6 +300,7 @@ class _DashboardPageState extends State<DashboardPage> {
           authenticationService: widget.authenticationService,
           taskDashboardService: widget.taskDashboardService,
           supervisorDashboardService: widget.supervisorDashboardService,
+          leaveRequestService: widget.leaveRequestService,
         ),
       ),
       (_) => false,
@@ -311,6 +316,23 @@ class _DashboardPageState extends State<DashboardPage> {
               'A notifications data source is not configured in this project. '
               'No sample notifications are shown.',
         ),
+      ),
+    );
+  }
+
+  void _openLeaveRequests() {
+    final service = widget.leaveRequestService;
+    final profile = _employeeProfile;
+    if (service == null || profile == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Leave requests are not configured.')),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            EmployeeLeaveRequestsPage(profile: profile, service: service),
       ),
     );
   }
@@ -359,6 +381,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onRetry: _refreshSupervisorDashboard,
         onSignOut: _signOut,
         service: widget.supervisorDashboardService,
+        leaveRequestService: widget.leaveRequestService,
       );
     }
 
@@ -393,6 +416,14 @@ class _DashboardPageState extends State<DashboardPage> {
             selected: _selectedTab == 3,
             onTap: () => setState(() => _selectedTab = 3),
           ),
+          if (role == UserRole.fieldWorker ||
+              role == UserRole.crewLeader ||
+              role == UserRole.inspector)
+            PrawahDrawerItem(
+              label: 'Request Leave',
+              icon: Icons.event_available_outlined,
+              onTap: _openLeaveRequests,
+            ),
           PrawahDrawerItem(
             label: 'Notifications',
             icon: Icons.notifications_none,

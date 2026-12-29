@@ -153,7 +153,9 @@ Deno.serve(async (request: Request) => {
     (body.action === "supervisor_dashboard" ||
       body.action === "supervisor_task_details" ||
       body.action === "supervisor_create_task" ||
-      body.action === "supervisor_save_assignments")
+      body.action === "supervisor_save_assignments" ||
+      body.action === "supervisor_leave_requests" ||
+      body.action === "supervisor_review_leave_request")
   ) {
     const supervisorAuth = await requireSupervisor(
       request,
@@ -161,6 +163,123 @@ Deno.serve(async (request: Request) => {
       adminClient,
     );
     if ("response" in supervisorAuth) return supervisorAuth.response;
+
+    if (body.action === "supervisor_leave_requests") {
+      const requests: Record<string, unknown>[] = [];
+      const pageSize = 500;
+
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await adminClient
+          .from("leave_requests")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (error) {
+          console.error(
+            "login-with-municipal-id: supervisor_leave_requests_lookup_failed",
+            error.code,
+          );
+          return unavailable("supervisor_leave_requests_lookup_failed");
+        }
+        requests.push(...(data ?? []));
+        if ((data?.length ?? 0) < pageSize) break;
+      }
+
+      const employeeIds = [
+        ...new Set(
+          requests
+            .map((leaveRequest) => leaveRequest.user_id)
+            .filter((id): id is string => typeof id === "string" && isUuid(id)),
+        ),
+      ];
+      const { data: employees, error: employeesError } = employeeIds.length === 0
+        ? { data: [], error: null }
+        : await adminClient
+          .from("users")
+          .select("id,first_name,last_name,municipal_id,role")
+          .in("id", employeeIds);
+      if (employeesError) {
+        console.error(
+          "login-with-municipal-id: supervisor_leave_employee_lookup_failed",
+          employeesError.code,
+        );
+        return unavailable("supervisor_leave_employee_lookup_failed");
+      }
+
+      const employeesById = new Map<string, Record<string, unknown>>();
+      for (const employee of employees ?? []) {
+        employeesById.set(String(employee.id), {
+          id: employee.id,
+          first_name: employee.first_name,
+          last_name: employee.last_name,
+          municipal_id: employee.municipal_id,
+          role: employee.role,
+        });
+      }
+      const supportedEmployeeRoles = new Set([
+        "worker",
+        "crew_leader",
+        "inspector",
+      ]);
+      return jsonResponse(200, {
+        requests: requests.flatMap((leaveRequest) => {
+          const employee = employeesById.get(String(leaveRequest.user_id));
+          if (
+            !employee ||
+            typeof employee.role !== "string" ||
+            !supportedEmployeeRoles.has(employee.role)
+          ) {
+            return [];
+          }
+          return [{ ...leaveRequest, employee }];
+        }),
+      });
+    }
+
+    if (body.action === "supervisor_review_leave_request") {
+      const requestId = typeof body.request_id === "string"
+        ? body.request_id.trim()
+        : "";
+      const status = body.status;
+      const reviewRemark = body.review_remark;
+      if (
+        !isUuid(requestId) ||
+        (status !== "approved" && status !== "rejected") ||
+        (reviewRemark != null && typeof reviewRemark !== "string") ||
+        (typeof reviewRemark === "string" && reviewRemark.trim().length > 500)
+      ) {
+        return jsonResponse(400, { error: "Leave decision details are invalid." });
+      }
+
+      const { data, error } = await adminClient.rpc(
+        "supervisor_review_leave_request",
+        {
+          p_request_id: requestId,
+          p_supervisor_id: supervisorAuth.profileId,
+          p_status: status,
+          p_review_remark: typeof reviewRemark === "string"
+            ? reviewRemark.trim()
+            : null,
+        },
+      );
+      if (error) {
+        console.error(
+          "login-with-municipal-id: supervisor_leave_review_failed",
+          error.code,
+        );
+        if (error.code === "P0001" || error.code === "22023") {
+          return jsonResponse(409, { error: error.message });
+        }
+        return unavailable("supervisor_leave_review_failed");
+      }
+      if (typeof data !== "object" || data === null) {
+        console.error(
+          "login-with-municipal-id: supervisor_leave_review_invalid_result",
+        );
+        return unavailable("supervisor_leave_review_invalid_result");
+      }
+      return jsonResponse(200, { request: data });
+    }
 
     if (body.action === "supervisor_dashboard") {
       const tasks: Record<string, unknown>[] = [];

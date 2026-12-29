@@ -5,13 +5,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:internet_connection_checker_plus/internet_connection_checker_plus.dart';
 import 'package:prawah_sarthi/models/task_dashboard_data.dart';
 import 'package:prawah_sarthi/models/supervisor_dashboard_data.dart';
+import 'package:prawah_sarthi/models/leave_request.dart';
+import 'package:prawah_sarthi/screens/employee_leave_requests_page.dart';
+import 'package:prawah_sarthi/screens/supervisor_leave_requests_page.dart';
 import 'package:prawah_sarthi/screens/dashboard_page.dart';
+import 'package:prawah_sarthi/screens/supervisor_dashboard_page.dart';
 import 'package:prawah_sarthi/screens/task_details_page.dart';
 import 'package:prawah_sarthi/screens/login_page.dart';
 import 'package:prawah_sarthi/services/authentication_service.dart';
 import 'package:prawah_sarthi/models/user_role.dart';
 import 'package:prawah_sarthi/services/task_dashboard_service.dart';
 import 'package:prawah_sarthi/services/supervisor_dashboard_service.dart';
+import 'package:prawah_sarthi/services/leave_request_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthApiException;
 
 void main() {
@@ -936,6 +941,293 @@ void main() {
     await authenticationService.dispose();
   });
 
+  testWidgets('field roles can open the employee leave request screen', (
+    tester,
+  ) async {
+    final service = _FakeLeaveRequestService();
+    addTearDown(service.dispose);
+
+    for (final role in [
+      UserRole.fieldWorker,
+      UserRole.crewLeader,
+      UserRole.inspector,
+    ]) {
+      final authenticationService = _FakeAuthenticationService(
+        roleClaim: role.assignmentRole,
+      );
+      final taskService = _FakeTaskDashboardService(
+        EmployeeDashboardData(
+          role: role,
+          firstName: 'Asha',
+          lastName: 'Sharma',
+          tasks: const [],
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardPage(
+            authenticationService: authenticationService,
+            taskDashboardService: taskService,
+            leaveRequestService: service,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Request Leave'), findsOneWidget);
+      await tester.tap(find.text('Request Leave'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EmployeeLeaveRequestsPage), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await authenticationService.dispose();
+    }
+  });
+
+  testWidgets('employee submits a leave request and sees live decisions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final service = _FakeLeaveRequestService();
+    addTearDown(service.dispose);
+    service.seed(
+      _leaveRequest(
+        id: 'leave-rejected',
+        userId: 'worker-1',
+        role: 'worker',
+        status: 'pending',
+      ),
+    );
+    service.seed(
+      _leaveRequest(
+        id: 'other-employee',
+        userId: 'worker-2',
+        role: 'worker',
+        status: 'pending',
+        reason: 'Private request for another employee.',
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EmployeeLeaveRequestsPage(
+          profile: const EmployeeProfile(
+            userId: 'worker-1',
+            role: UserRole.fieldWorker,
+            firstName: 'Asha',
+            lastName: 'Sharma',
+          ),
+          service: service,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Approve'), findsNothing);
+    expect(find.text('Private request for another employee.'), findsNothing);
+
+    await _selectTomorrowAsSingleDay(tester);
+    await tester.enterText(
+      find.byKey(const Key('leave-reason')),
+      'Family appointment',
+    );
+    await tester.ensureVisible(find.byKey(const Key('submit-leave-request')));
+    await tester.tap(find.byKey(const Key('submit-leave-request')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Submit request'));
+    await tester.pumpAndSettle();
+
+    expect(service.submissionCount, 1);
+    expect(service.requests.first.status, 'pending');
+    expect(find.text('Leave request submitted for approval.'), findsOneWidget);
+
+    await service.reviewRequest(
+      requestId: 'leave-rejected',
+      status: 'rejected',
+      reviewRemark: 'Please reschedule.',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Rejected'), findsOneWidget);
+    expect(find.text('Supervisor remark: Please reschedule.'), findsOneWidget);
+
+    await service.reviewRequest(
+      requestId: service.requests.first.id,
+      status: 'approved',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Approved'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('leave dates select a day on one tap and a range on two', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final service = _FakeLeaveRequestService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EmployeeLeaveRequestsPage(
+          profile: const EmployeeProfile(
+            userId: 'worker-1',
+            role: UserRole.fieldWorker,
+            firstName: 'Asha',
+            lastName: 'Sharma',
+          ),
+          service: service,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final today = DateUtils.dateOnly(DateTime.now());
+    final singleDay = today.add(const Duration(days: 1));
+    await tester.tap(find.byKey(const Key('leave-date-picker')));
+    await tester.pumpAndSettle();
+    await _tapLeaveCalendarDate(tester, singleDay, visibleMonth: today);
+    final doneButton = tester.widget<FilledButton>(
+      find.byKey(const Key('leave-date-done')),
+    );
+    expect(doneButton.onPressed, isNotNull);
+    await tester.tap(find.byKey(const Key('leave-date-done')));
+    await tester.pumpAndSettle();
+    expect(find.text('Total: 1 day'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('leave-date-picker')));
+    await tester.pumpAndSettle();
+    final rangeEnd = singleDay.add(const Duration(days: 2));
+    await _tapLeaveCalendarDate(tester, singleDay, visibleMonth: singleDay);
+    await _tapLeaveCalendarDate(
+      tester,
+      rangeEnd,
+      visibleMonth: DateTime(singleDay.year, singleDay.month),
+    );
+    await tester.tap(find.byKey(const Key('leave-date-done')));
+    await tester.pumpAndSettle();
+    expect(find.text('Total: 3 days'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('supervisor filters requests and records approve and reject', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final service = _FakeLeaveRequestService()
+      ..seed(
+        _leaveRequest(
+          id: 'worker-pending',
+          userId: 'worker-1',
+          role: 'worker',
+          status: 'pending',
+        ),
+      )
+      ..seed(
+        _leaveRequest(
+          id: 'leader-approved',
+          userId: 'leader-1',
+          role: 'crew_leader',
+          status: 'approved',
+        ),
+      )
+      ..seed(
+        _leaveRequest(
+          id: 'inspector-pending',
+          userId: 'inspector-1',
+          role: 'inspector',
+          status: 'pending',
+        ),
+      );
+    addTearDown(service.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(home: SupervisorLeaveRequestsPage(service: service)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Total Pending Requests'), findsOneWidget);
+    expect(find.text('Asha Worker'), findsOneWidget);
+    expect(find.text('Ravi Leader'), findsOneWidget);
+    expect(find.text('Mina Inspector'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Pending'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Field Worker'));
+    await tester.pumpAndSettle();
+    expect(find.text('Asha Worker'), findsOneWidget);
+    expect(find.text('Mina Inspector'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Approve').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Approve').last);
+    await tester.pumpAndSettle();
+    expect(service.requestById('worker-pending').status, 'approved');
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Inspector'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mina Inspector'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Reject'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Please reschedule.');
+    await tester.tap(find.widgetWithText(FilledButton, 'Reject'));
+    await tester.pumpAndSettle();
+
+    final rejectedRequest = service.requestById('inspector-pending');
+    expect(rejectedRequest.status, 'rejected');
+    expect(rejectedRequest.reviewRemark, 'Please reschedule.');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Rejected'));
+    await tester.pumpAndSettle();
+    expect(find.text('Supervisor remark: Please reschedule.'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Approve'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('supervisor navigation opens leave request management', (
+    tester,
+  ) async {
+    final service = _FakeLeaveRequestService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupervisorDashboardPage(
+          profile: const EmployeeProfile(
+            userId: 'supervisor-1',
+            role: UserRole.supervisor,
+            firstName: 'Sita',
+            lastName: 'Supervisor',
+          ),
+          dashboard: const SupervisorDashboardSnapshot(
+            tasks: [],
+            workforce: [],
+            assignments: [],
+          ),
+          isLoading: false,
+          error: null,
+          isSigningOut: false,
+          signOutError: null,
+          onRetry: _noOpAsync,
+          onSignOut: _noOpAsync,
+          service: null,
+          leaveRequestService: service,
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Leave Requests'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SupervisorLeaveRequestsPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('unrecognized roles do not map to a dashboard role', () {
     expect(UserRole.fromTrustedClaim('field_worker'), UserRole.fieldWorker);
     expect(UserRole.fromTrustedClaim('worker'), UserRole.fieldWorker);
@@ -983,6 +1275,81 @@ EditableText _passwordField(WidgetTester tester) {
     ),
   );
 }
+
+Future<void> _selectTomorrowAsSingleDay(WidgetTester tester) async {
+  final today = DateUtils.dateOnly(DateTime.now());
+  final tomorrow = today.add(const Duration(days: 1));
+  await tester.tap(find.byKey(const Key('leave-date-picker')));
+  await tester.pumpAndSettle();
+
+  await _tapLeaveCalendarDate(tester, tomorrow, visibleMonth: today);
+  await tester.tap(find.byKey(const Key('leave-date-done')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapLeaveCalendarDate(
+  WidgetTester tester,
+  DateTime date, {
+  required DateTime visibleMonth,
+}) async {
+  var currentMonth = DateTime(visibleMonth.year, visibleMonth.month);
+  final targetMonth = DateTime(date.year, date.month);
+  while (currentMonth.year < targetMonth.year ||
+      (currentMonth.year == targetMonth.year &&
+          currentMonth.month < targetMonth.month)) {
+    await tester.tap(find.byKey(const Key('leave-calendar-next-month')));
+    await tester.pumpAndSettle();
+    currentMonth = DateTime(currentMonth.year, currentMonth.month + 1);
+  }
+  while (currentMonth.year > targetMonth.year ||
+      (currentMonth.year == targetMonth.year &&
+          currentMonth.month > targetMonth.month)) {
+    await tester.tap(find.byKey(const Key('leave-calendar-previous-month')));
+    await tester.pumpAndSettle();
+    currentMonth = DateTime(currentMonth.year, currentMonth.month - 1);
+  }
+
+  await tester.tap(
+    find.byKey(
+      Key('leave-calendar-day-${date.year}-${date.month}-${date.day}'),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+LeaveRequest _leaveRequest({
+  required String id,
+  required String userId,
+  required String role,
+  required String status,
+  String reason = 'Personal work that needs time.',
+  String? reviewRemark,
+}) {
+  final name = switch (role) {
+    'worker' => 'Asha Worker',
+    'crew_leader' => 'Ravi Leader',
+    'inspector' => 'Mina Inspector',
+    _ => 'Employee',
+  };
+  return LeaveRequest(
+    id: id,
+    userId: userId,
+    startDate: DateTime(2026, 12, 30),
+    endDate: DateTime(2026, 12, 31),
+    totalDays: 2,
+    reason: reason,
+    status: status,
+    createdAt: DateTime.now(),
+    reviewedBy: status == 'pending' ? null : 'supervisor-1',
+    reviewedAt: status == 'pending' ? null : DateTime.now(),
+    reviewRemark: reviewRemark,
+    employeeName: name,
+    employeeMunicipalId: 'ID-$userId',
+    employeeRole: role,
+  );
+}
+
+Future<void> _noOpAsync() async {}
 
 InternetConnection _testInternetConnection() {
   return InternetConnection.createInstance(
@@ -1158,5 +1525,108 @@ class _FakeSupervisorDashboardService implements SupervisorDashboardService {
     required String? inspectorId,
   }) async {
     throw UnimplementedError();
+  }
+}
+
+class _FakeLeaveRequestService implements LeaveRequestService {
+  final List<LeaveRequest> requests = [];
+  final StreamController<void> _employeeChanges =
+      StreamController<void>.broadcast(sync: true);
+  final StreamController<void> _supervisorChanges =
+      StreamController<void>.broadcast(sync: true);
+  int submissionCount = 0;
+
+  void seed(LeaveRequest request) {
+    requests.add(request);
+  }
+
+  LeaveRequest requestById(String id) =>
+      requests.firstWhere((request) => request.id == id);
+
+  @override
+  Stream<List<LeaveRequest>> watchMyRequests(String userId) async* {
+    List<LeaveRequest> forEmployee() =>
+        requests.where((request) => request.userId == userId).toList();
+
+    yield forEmployee();
+    await for (final _ in _employeeChanges.stream) {
+      yield forEmployee();
+    }
+  }
+
+  @override
+  Stream<void> watchSupervisorChanges() async* {
+    yield null;
+    await for (final _ in _supervisorChanges.stream) {
+      yield null;
+    }
+  }
+
+  @override
+  Future<LeaveRequest> submitRequest({
+    required String userId,
+    required DateTime startDate,
+    required DateTime endDate,
+    required String reason,
+  }) async {
+    submissionCount++;
+    final request = LeaveRequest(
+      id: 'submitted-$submissionCount',
+      userId: userId,
+      startDate: startDate,
+      endDate: endDate,
+      totalDays: endDate.difference(startDate).inDays + 1,
+      reason: reason,
+      status: 'pending',
+      createdAt: DateTime.now(),
+    );
+    requests.insert(0, request);
+    _notifyChanged();
+    return request;
+  }
+
+  @override
+  Future<List<LeaveRequest>> loadSupervisorRequests() async =>
+      List<LeaveRequest>.of(requests);
+
+  @override
+  Future<void> reviewRequest({
+    required String requestId,
+    required String status,
+    String? reviewRemark,
+  }) async {
+    final index = requests.indexWhere((request) => request.id == requestId);
+    if (index < 0) throw StateError('Request was not found.');
+    final request = requests[index];
+    if (request.status != 'pending') {
+      throw StateError('Request has already been reviewed.');
+    }
+    requests[index] = LeaveRequest(
+      id: request.id,
+      userId: request.userId,
+      startDate: request.startDate,
+      endDate: request.endDate,
+      totalDays: request.totalDays,
+      reason: request.reason,
+      status: status,
+      createdAt: request.createdAt,
+      reviewedBy: 'supervisor-1',
+      reviewedAt: DateTime.now(),
+      reviewRemark: status == 'rejected' ? reviewRemark : null,
+      employeeName: request.employeeName,
+      employeeMunicipalId: request.employeeMunicipalId,
+      employeeRole: request.employeeRole,
+    );
+    _notifyChanged();
+  }
+
+  void _notifyChanged() {
+    _employeeChanges.add(null);
+    _supervisorChanges.add(null);
+  }
+
+  Future<void> dispose() async {
+    await _employeeChanges.close();
+    await _supervisorChanges.close();
   }
 }

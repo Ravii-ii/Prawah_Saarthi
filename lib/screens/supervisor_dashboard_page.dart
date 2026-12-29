@@ -4,6 +4,8 @@ import '../models/supervisor_dashboard_data.dart';
 import '../models/task_dashboard_data.dart';
 import '../models/user_role.dart';
 import '../services/supervisor_dashboard_service.dart';
+import '../services/leave_request_service.dart';
+import 'supervisor_leave_requests_page.dart';
 import '../widgets/prawah_navigation.dart';
 
 class _TaskDateFilter {
@@ -33,6 +35,7 @@ class SupervisorDashboardPage extends StatefulWidget {
     required this.onRetry,
     required this.onSignOut,
     required this.service,
+    this.leaveRequestService,
   });
 
   final EmployeeProfile profile;
@@ -44,6 +47,7 @@ class SupervisorDashboardPage extends StatefulWidget {
   final Future<void> Function() onRetry;
   final Future<void> Function() onSignOut;
   final SupervisorDashboardService? service;
+  final LeaveRequestService? leaveRequestService;
 
   @override
   State<SupervisorDashboardPage> createState() =>
@@ -170,6 +174,21 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     );
   }
 
+  void _openLeaveRequests() {
+    final service = widget.leaveRequestService;
+    if (service == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Leave requests are not configured.')),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SupervisorLeaveRequestsPage(service: service),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dashboard = widget.dashboard;
@@ -205,6 +224,11 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
               _selectedTab = 2;
               _onlyUnassigned = false;
             }),
+          ),
+          PrawahDrawerItem(
+            label: 'Leave Requests',
+            icon: Icons.event_note_outlined,
+            onTap: _openLeaveRequests,
           ),
           PrawahDrawerItem(
             label: 'Reports',
