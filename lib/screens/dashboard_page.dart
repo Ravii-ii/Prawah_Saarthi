@@ -39,6 +39,9 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _isSigningOut = false;
   bool _returningToLogin = false;
   int _selectedTab = 0;
+  DateTime _tasksSelectedDate = DateUtils.dateOnly(DateTime.now());
+  DateTime? _tasksRangeStart;
+  DateTime? _tasksRangeEnd;
   String? _errorMessage;
   bool _isProfileLoading = true;
   bool _isTasksLoading = true;
@@ -50,6 +53,29 @@ class _DashboardPageState extends State<DashboardPage> {
   SupervisorDashboardSnapshot? _supervisorDashboard;
 
   UserRole? get _role => _employeeProfile?.role;
+
+  void _selectTasksDate(DateTime date) {
+    final selectedDate = DateUtils.dateOnly(date);
+    setState(() {
+      _tasksSelectedDate = selectedDate;
+      _tasksRangeStart = null;
+      _tasksRangeEnd = null;
+    });
+  }
+
+  void _selectTasksDateRange(DateTimeRange range) {
+    final rangeStart = DateUtils.dateOnly(range.start);
+    final rangeEnd = DateUtils.dateOnly(range.end);
+    if (DateUtils.isSameDay(rangeStart, rangeEnd)) {
+      _selectTasksDate(rangeStart);
+      return;
+    }
+    setState(() {
+      _tasksSelectedDate = rangeStart;
+      _tasksRangeStart = rangeStart;
+      _tasksRangeEnd = rangeEnd;
+    });
+  }
 
   @override
   void initState() {
@@ -80,13 +106,10 @@ class _DashboardPageState extends State<DashboardPage> {
     }
 
     setState(() {
-      _isProfileLoading = true;
+      _isProfileLoading = _employeeProfile == null;
       _isTasksLoading = true;
       _profileError = null;
       _tasksError = null;
-      _employeeProfile = null;
-      _dashboardData = null;
-      _supervisorDashboard = null;
     });
 
     late final EmployeeProfile profile;
@@ -253,7 +276,6 @@ class _DashboardPageState extends State<DashboardPage> {
           crewLeaderContact: employeeTask?.crewLeaderContact,
           crewLeaderName: employeeTask?.crewLeaderName,
           inspectorId: employeeTask?.inspectorId,
-          onBackPressed: _returnToDashboardHome,
         ),
       ),
     );
@@ -277,12 +299,6 @@ class _DashboardPageState extends State<DashboardPage> {
   Future<List<EmployeeTask>> _openOverdueTaskDetails(String taskId) async {
     await _openTaskDetails(taskId);
     return _findOverdueTasks(_dashboardData?.tasks ?? const []);
-  }
-
-  void _returnToDashboardHome() {
-    Navigator.of(context).pop();
-    if (!mounted) return;
-    setState(() => _selectedTab = 0);
   }
 
   Future<void> _signOut() async {
@@ -470,35 +486,59 @@ class _DashboardPageState extends State<DashboardPage> {
           Expanded(child: _buildSelectedTab(role)),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedTab,
-        onDestinationSelected: (index) {
-          setState(() {
-            _selectedTab = index;
-          });
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.space_dashboard_outlined),
-            selectedIcon: Icon(Icons.space_dashboard),
-            label: 'Dashboard',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.assignment_outlined),
-            selectedIcon: Icon(Icons.assignment),
-            label: 'Tasks',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map),
-            label: 'Map',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: 'Profile',
-          ),
-        ],
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.08),
+              blurRadius: 8,
+              offset: const Offset(0, -2),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            NavigationBar(
+              selectedIndex: _selectedTab,
+              onDestinationSelected: (index) {
+                setState(() {
+                  _selectedTab = index;
+                });
+              },
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.space_dashboard_outlined),
+                  selectedIcon: Icon(Icons.space_dashboard),
+                  label: 'Dashboard',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.assignment_outlined),
+                  selectedIcon: Icon(Icons.assignment),
+                  label: 'Tasks',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.map_outlined),
+                  selectedIcon: Icon(Icons.map),
+                  label: 'Map',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  selectedIcon: Icon(Icons.person),
+                  label: 'Profile',
+                ),
+              ],
+            ),
+            const Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: SizedBox(
+                height: 1,
+                child: ColoredBox(color: Color(0xFFDDE3E1)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -522,7 +562,12 @@ class _DashboardPageState extends State<DashboardPage> {
         dashboard: _dashboardData,
         isLoading: _isTasksLoading,
         error: _tasksError ?? _profileError,
+        selectedDate: _tasksSelectedDate,
+        rangeStart: _tasksRangeStart,
+        rangeEnd: _tasksRangeEnd,
         onRetry: _loadDashboardData,
+        onSelectDate: _selectTasksDate,
+        onSelectDateRange: _selectTasksDateRange,
         onOpenTask: _openTaskDetails,
       ),
       2 => const _BackendUnavailablePage(
@@ -570,6 +615,12 @@ class _HomeTab extends StatelessWidget {
     final roleLabel =
         role?.label ??
         (isProfileLoading ? 'Loading your role…' : 'Role unavailable');
+    final welcomeCardImage = switch (role) {
+      UserRole.fieldWorker => 'assets/images/card_orange.png',
+      UserRole.crewLeader => 'assets/images/card_green.png',
+      UserRole.inspector => 'assets/images/card_blue.png',
+      _ => null,
+    };
     final overdueTasks = isTasksLoading
         ? const <EmployeeTask>[]
         : _findOverdueTasks(dashboard?.tasks ?? const []);
@@ -585,31 +636,66 @@ class _HomeTab extends StatelessWidget {
             color: const Color(0xFF087D68),
             elevation: 0,
             margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
             ),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Welcome, $displayName',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
+            child: Stack(
+              children: [
+                if (welcomeCardImage != null)
+                  Positioned.fill(
+                    child: Transform.scale(
+                      scale: 1.05,
+                      child: Image.asset(
+                        welcomeCardImage,
+                        key: const Key('welcome-card-background'),
+                        fit: BoxFit.cover,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 5),
-                  Text(
-                    roleLabel,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.9),
-                      fontWeight: FontWeight.w600,
+                if (welcomeCardImage != null)
+                  const Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [
+                            Color(0x80000000),
+                            Color(0x40000000),
+                            Colors.transparent,
+                          ],
+                          stops: [0, 0.55, 1],
+                        ),
+                      ),
                     ),
                   ),
-                ],
-              ),
+                Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Welcome, $displayName',
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        roleLabel,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: Colors.white.withValues(alpha: 0.9),
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 20),
@@ -888,7 +974,7 @@ class _ErrorNotice extends StatelessWidget {
   }
 }
 
-class _TaskCard extends StatelessWidget {
+class _TaskCard extends StatefulWidget {
   const _TaskCard({
     required this.entry,
     required this.role,
@@ -902,7 +988,22 @@ class _TaskCard extends StatelessWidget {
   final bool isOverdue;
 
   @override
+  State<_TaskCard> createState() => _TaskCardState();
+}
+
+class _TaskCardState extends State<_TaskCard> {
+  bool _isHovered = false;
+
+  void _handleTap() {
+    if (_isHovered) setState(() => _isHovered = false);
+    widget.onTap();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final role = widget.role;
+    final isOverdue = widget.isOverdue;
     final task = entry.task;
     final normalizedStatus = (task.status ?? '')
         .trim()
@@ -914,99 +1015,116 @@ class _TaskCard extends StatelessWidget {
         ? 'inspection_pending'
         : task.status;
     final statusLabel = _formatEmployeeTaskStatus(displayStatus, role: role);
-    return Card(
-      color: isOverdue ? const Color(0xFFFDF3F2) : Colors.white,
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: isOverdue ? const Color(0xFFEBC4C1) : const Color(0xFFE5ECEC),
+    return MouseRegion(
+      onEnter: (_) {
+        if (_isHovered) setState(() => _isHovered = false);
+      },
+      onHover: (_) {
+        if (!_isHovered) setState(() => _isHovered = true);
+      },
+      onExit: (_) {
+        if (_isHovered) setState(() => _isHovered = false);
+      },
+      child: Card(
+        color: isOverdue
+            ? const Color(0xFFFDF3F2)
+            : _isHovered
+            ? const Color(0xFFEFEFEF)
+            : Colors.white,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: isOverdue
+                ? const Color(0xFFEBC4C1)
+                : const Color(0xFFE5ECEC),
+          ),
         ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: const Color(0xFFEFEFEF),
-        child: Stack(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          task.title?.isNotEmpty == true
-                              ? task.title!
-                              : task.taskId,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xFF173B4A),
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _handleTap,
+          hoverColor: Colors.transparent,
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            task.title?.isNotEmpty == true
+                                ? task.title!
+                                : task.taskId,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF173B4A),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      _EmployeeTaskStatusChip(
-                        label: statusLabel,
-                        status: displayStatus,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  _TaskInfoLine(
-                    icon: Icons.location_on_outlined,
-                    label: task.address?.isNotEmpty == true
-                        ? task.address!
-                        : 'Address not provided',
-                  ),
-                  const SizedBox(height: 7),
-                  _TaskInfoLine(
-                    icon: Icons.event_outlined,
-                    label:
-                        'Due: ${_formatTaskDate(isOverdue ? task.dueAt ?? task.dueDate : task.dueDate ?? task.dueAt)}'
-                        '${isOverdue ? ' (Overdue)' : ''}',
-                    color: isOverdue ? const Color(0xFFB3261E) : null,
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _TaskInfoLine(
-                          icon: Icons.flag_outlined,
-                          label: 'Priority: ${_formatLabel(task.priority)}',
-                          leading: _PriorityDot(priority: task.priority),
+                        const SizedBox(width: 8),
+                        _EmployeeTaskStatusChip(
+                          label: statusLabel,
+                          status: displayStatus,
                         ),
-                      ),
-                      TextButton.icon(
-                        onPressed: onTap,
-                        icon: const Icon(Icons.open_in_new),
-                        label: const Text('View Details'),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          visualDensity: VisualDensity.compact,
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _TaskInfoLine(
+                      icon: Icons.location_on_outlined,
+                      label: task.address?.isNotEmpty == true
+                          ? task.address!
+                          : 'Address not provided',
+                    ),
+                    const SizedBox(height: 7),
+                    _TaskInfoLine(
+                      icon: Icons.event_outlined,
+                      label:
+                          'Due: ${_formatTaskDate(isOverdue ? task.dueAt ?? task.dueDate : task.dueDate ?? task.dueAt)}'
+                          '${isOverdue ? ' (Overdue)' : ''}',
+                      color: isOverdue ? const Color(0xFFB3261E) : null,
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _TaskInfoLine(
+                            icon: Icons.flag_outlined,
+                            label: 'Priority: ${_formatLabel(task.priority)}',
+                            leading: _PriorityDot(priority: task.priority),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                        TextButton.icon(
+                          onPressed: _handleTap,
+                          icon: const Icon(Icons.open_in_new),
+                          label: const Text('View Details'),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-            if (isOverdue)
-              const Positioned(
-                left: 1,
-                top: 1,
-                bottom: 1,
-                width: 5,
-                child: ColoredBox(color: Color(0xFFC5352C)),
-              ),
-          ],
+              if (isOverdue)
+                const Positioned(
+                  left: 1,
+                  top: 1,
+                  bottom: 1,
+                  width: 5,
+                  child: ColoredBox(color: Color(0xFFC5352C)),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1142,26 +1260,143 @@ class _PriorityDot extends StatelessWidget {
   }
 }
 
-class _TasksTab extends StatelessWidget {
+class _TasksTab extends StatefulWidget {
   const _TasksTab({
     required this.dashboard,
     required this.isLoading,
     required this.error,
+    required this.selectedDate,
+    required this.rangeStart,
+    required this.rangeEnd,
     required this.onRetry,
+    required this.onSelectDate,
+    required this.onSelectDateRange,
     required this.onOpenTask,
   });
 
   final EmployeeDashboardData? dashboard;
   final bool isLoading;
   final String? error;
+  final DateTime selectedDate;
+  final DateTime? rangeStart;
+  final DateTime? rangeEnd;
   final Future<void> Function() onRetry;
+  final ValueChanged<DateTime> onSelectDate;
+  final ValueChanged<DateTimeRange> onSelectDateRange;
   final ValueChanged<String> onOpenTask;
 
   @override
+  State<_TasksTab> createState() => _TasksTabState();
+}
+
+class _TasksTabState extends State<_TasksTab> {
+  static final _firstStripDate = DateTime(1, 1, 1);
+  static final _lastStripDate = DateTime(9999, 12, 31);
+  static final _stripDayCount =
+      DateTime.utc(9999, 12, 31).difference(DateTime.utc(1, 1, 1)).inDays + 1;
+  static const _stripItemExtent = 66.0;
+
+  bool _isAnimatingToDate = false;
+  late final ScrollController _dateStripController = ScrollController(
+    initialScrollOffset: _dateOffsetFor(
+      widget.rangeStart ?? widget.selectedDate,
+    ),
+  );
+
+  @override
+  void dispose() {
+    _dateStripController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDateRange() async {
+    final selectedRange = await showDateRangePicker(
+      context: context,
+      initialDateRange: widget.rangeStart == null
+          ? null
+          : DateTimeRange(start: widget.rangeStart!, end: widget.rangeEnd!),
+      firstDate: _firstStripDate,
+      lastDate: _lastStripDate,
+    );
+    if (selectedRange == null || !mounted) return;
+    final start = DateUtils.dateOnly(selectedRange.start);
+    final end = DateUtils.dateOnly(selectedRange.end);
+    if (DateUtils.isSameDay(start, end)) {
+      widget.onSelectDate(start);
+    } else {
+      widget.onSelectDateRange(DateTimeRange(start: start, end: end));
+    }
+    _centerDateStripOn(start);
+  }
+
+  void _selectSingleDate(DateTime date) {
+    final selectedDate = DateUtils.dateOnly(date);
+    widget.onSelectDate(selectedDate);
+    _centerDateStripOn(selectedDate);
+  }
+
+  void _centerDateStripOn(DateTime date) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !_dateStripController.hasClients) return;
+      final targetOffset = _dateOffsetFor(date);
+      if ((_dateStripController.offset - targetOffset).abs() < 0.5) return;
+      _isAnimatingToDate = true;
+      try {
+        await _dateStripController.animateTo(
+          targetOffset,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeInOut,
+        );
+      } finally {
+        _isAnimatingToDate = false;
+      }
+    });
+  }
+
+  bool _onDateStripScrollEnd(ScrollEndNotification notification) {
+    if (widget.rangeStart != null ||
+        _isAnimatingToDate ||
+        !_dateStripController.hasClients) {
+      return false;
+    }
+    final centeredIndex = (_dateStripController.offset / _stripItemExtent)
+        .round()
+        .clamp(0, _stripDayCount - 1)
+        .toInt();
+    final centeredDate = _dateAtStripIndex(centeredIndex);
+    if (!DateUtils.isSameDay(centeredDate, widget.selectedDate)) {
+      widget.onSelectDate(centeredDate);
+    }
+    _centerDateStripOn(centeredDate);
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final dashboard = widget.dashboard;
+    final tasks = dashboard?.tasks ?? const <EmployeeTask>[];
+    final selectedTasks =
+        tasks.where((entry) {
+          final dueDate = _taskDueCalendarDate(entry.task);
+          if (dueDate == null) return false;
+          final start = widget.rangeStart ?? widget.selectedDate;
+          final end = widget.rangeEnd ?? widget.selectedDate;
+          return !dueDate.isBefore(start) && !dueDate.isAfter(end);
+        }).toList()..sort((first, second) {
+          return _taskDeadline(first)!.compareTo(_taskDeadline(second)!);
+        });
+    final today = DateUtils.dateOnly(DateTime.now());
+    final focusDate = widget.rangeStart ?? widget.selectedDate;
+    final dateDescription = focusDate.isBefore(today)
+        ? 'Showing past tasks'
+        : focusDate.isAfter(today)
+        ? "Showing upcoming tasks"
+        : "Showing today's tasks";
+
     return RefreshIndicator(
-      onRefresh: onRetry,
+      onRefresh: widget.onRetry,
       child: ListView(
+        key: const PageStorageKey<String>('tasks-screen-list'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(20),
         children: [
@@ -1173,34 +1408,298 @@ class _TasksTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          if (isLoading)
+          _TaskDatePickerCard(
+            selectedDate: widget.selectedDate,
+            rangeStart: widget.rangeStart,
+            rangeEnd: widget.rangeEnd,
+            today: today,
+            controller: _dateStripController,
+            onPickDateRange: _pickDateRange,
+            onSelectDate: _selectSingleDate,
+            onScrollEnd: _onDateStripScrollEnd,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            dateDescription,
+            style: const TextStyle(
+              color: Color(0xFF465B65),
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (widget.isLoading)
             const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: CircularProgressIndicator(),
               ),
             )
-          else if (error != null)
-            _ErrorNotice(message: error!, onRetry: onRetry)
-          else if (dashboard != null && dashboard!.tasks.isEmpty)
+          else if (widget.error != null)
+            _ErrorNotice(message: widget.error!, onRetry: widget.onRetry)
+          else if (dashboard != null && selectedTasks.isEmpty)
             const Text(
-              'No tasks assigned for today',
+              'No tasks in this period',
               style: TextStyle(color: Color(0xFF65737E)),
             )
           else if (dashboard != null)
-            for (final entry in dashboard!.tasks) ...[
+            for (final entry in selectedTasks) ...[
               _TaskCard(
                 entry: entry,
-                role: dashboard!.role,
-                onTap: () => onOpenTask(entry.task.taskId),
+                role: dashboard.role,
+                onTap: () => widget.onOpenTask(entry.task.taskId),
               ),
-              if (entry != dashboard!.tasks.last) const SizedBox(height: 12),
+              if (entry != selectedTasks.last) const SizedBox(height: 12),
             ],
         ],
       ),
     );
   }
 }
+
+class _TaskDatePickerCard extends StatelessWidget {
+  const _TaskDatePickerCard({
+    required this.selectedDate,
+    required this.rangeStart,
+    required this.rangeEnd,
+    required this.today,
+    required this.controller,
+    required this.onPickDateRange,
+    required this.onSelectDate,
+    required this.onScrollEnd,
+  });
+
+  final DateTime selectedDate;
+  final DateTime? rangeStart;
+  final DateTime? rangeEnd;
+  final DateTime today;
+  final ScrollController controller;
+  final VoidCallback onPickDateRange;
+  final ValueChanged<DateTime> onSelectDate;
+  final NotificationListenerCallback<ScrollEndNotification> onScrollEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Colors.white,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0xFFE5ECEC)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('select-task-date'),
+                    onPressed: onPickDateRange,
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: Text(
+                      rangeStart == null
+                          ? 'Select Date · ${_formatLongCalendarDate(selectedDate)}'
+                          : _formatCalendarDateRange(rangeStart!, rangeEnd!),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF173B4A),
+                      alignment: Alignment.centerLeft,
+                      side: const BorderSide(color: Color(0xFFE5ECEC)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  key: const Key('select-task-today'),
+                  onPressed: () => onSelectDate(today),
+                  child: const Text('Today'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final sidePadding =
+                    (constraints.maxWidth - _TasksTabState._stripItemExtent) /
+                    2;
+                return NotificationListener<ScrollEndNotification>(
+                  onNotification: onScrollEnd,
+                  child: SizedBox(
+                    height: _TasksTabState._stripItemExtent,
+                    child: ListView.builder(
+                      key: const PageStorageKey<String>('task-date-strip'),
+                      controller: controller,
+                      scrollDirection: Axis.horizontal,
+                      itemExtent: _TasksTabState._stripItemExtent,
+                      padding: EdgeInsets.symmetric(horizontal: sidePadding),
+                      itemCount: _TasksTabState._stripDayCount,
+                      itemBuilder: (context, index) {
+                        final date = _dateAtStripIndex(index);
+                        return Center(
+                          child: _TaskDateChip(
+                            date: date,
+                            isToday: DateUtils.isSameDay(date, today),
+                            isSelected:
+                                rangeStart == null &&
+                                DateUtils.isSameDay(date, selectedDate),
+                            isRangeStart:
+                                rangeStart != null &&
+                                DateUtils.isSameDay(date, rangeStart),
+                            isRangeEnd:
+                                rangeEnd != null &&
+                                DateUtils.isSameDay(date, rangeEnd),
+                            isInRange:
+                                rangeStart != null &&
+                                date.isAfter(rangeStart!) &&
+                                date.isBefore(rangeEnd!),
+                            onTap: () => onSelectDate(date),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskDateChip extends StatelessWidget {
+  const _TaskDateChip({
+    required this.date,
+    required this.isToday,
+    required this.isSelected,
+    required this.isRangeStart,
+    required this.isRangeEnd,
+    required this.isInRange,
+    required this.onTap,
+  });
+
+  final DateTime date;
+  final bool isToday;
+  final bool isSelected;
+  final bool isRangeStart;
+  final bool isRangeEnd;
+  final bool isInRange;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isHighlighted = isSelected || isRangeStart || isRangeEnd;
+    final color = isHighlighted ? Colors.white : const Color(0xFF465B65);
+    final backgroundColor = isHighlighted
+        ? const Color(0xFF087D68)
+        : isInRange
+        ? const Color(0xFFDDF2E5)
+        : Colors.transparent;
+    return Material(
+      color: backgroundColor,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        key: Key('task-date-${date.year}-${date.month}-${date.day}'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 58,
+          height: 58,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: isHighlighted || isInRange
+                  ? Colors.transparent
+                  : const Color(0xFFE5ECEC),
+            ),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(
+                isToday ? 'Today' : _weekdayAbbreviation(date.weekday),
+                maxLines: 1,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${date.day}',
+                style: TextStyle(
+                  color: color,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+DateTime _dateAtStripIndex(int index) {
+  final utcDate = DateTime.utc(1, 1, 1).add(Duration(days: index));
+  return DateTime(utcDate.year, utcDate.month, utcDate.day);
+}
+
+double _dateOffsetFor(DateTime date) {
+  final dateIndex = DateTime.utc(
+    date.year,
+    date.month,
+    date.day,
+  ).difference(DateTime.utc(1, 1, 1)).inDays;
+  return dateIndex * _TasksTabState._stripItemExtent;
+}
+
+DateTime? _taskDueCalendarDate(TaskRecord task) {
+  final deadline = _parseTaskDeadline(task);
+  return deadline == null ? null : DateUtils.dateOnly(deadline.toLocal());
+}
+
+String _weekdayAbbreviation(int weekday) =>
+    const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][weekday - 1];
+
+String _formatLongCalendarDate(DateTime date) =>
+    '${_weekdayAbbreviation(date.weekday)}, ${date.day} '
+    '${_monthAbbreviation(date.month)} ${date.year}';
+
+String _formatCalendarDateRange(DateTime start, DateTime end) {
+  final startDate = DateUtils.dateOnly(start);
+  final endDate = DateUtils.dateOnly(end);
+  final startLabel =
+      '${startDate.day} ${_monthAbbreviation(startDate.month)}'
+      '${startDate.year == endDate.year ? '' : ' ${startDate.year}'}';
+  return '$startLabel – ${endDate.day} ${_monthAbbreviation(endDate.month)} '
+      '${endDate.year}';
+}
+
+String _monthAbbreviation(int month) => const [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+][month - 1];
 
 String _formatTaskDate(String? value) {
   final date = DateTime.tryParse(value ?? '');
@@ -1236,7 +1735,10 @@ List<EmployeeTask> _findOverdueTasks(List<EmployeeTask> tasks) {
 }
 
 DateTime? _taskDeadline(EmployeeTask entry) {
-  final task = entry.task;
+  return _parseTaskDeadline(entry.task);
+}
+
+DateTime? _parseTaskDeadline(TaskRecord task) {
   final dueAt = task.dueAt?.trim();
   final dueDate = task.dueDate?.trim();
   return DateTime.tryParse(dueAt?.isNotEmpty == true ? dueAt! : dueDate ?? '');

@@ -64,7 +64,7 @@ class MyApp extends StatelessWidget {
     const brandColor = Color(0xFF087D68);
 
     return MaterialApp(
-      title: 'Prawah Saarthi',
+      title: 'Prawah Sarthi',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: brandColor),

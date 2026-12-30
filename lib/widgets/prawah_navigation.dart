@@ -16,54 +16,74 @@ class PrawahAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final statusBarColor = Theme.of(context).appBarTheme.backgroundColor;
-    return Material(
-      color: statusBarColor,
-      child: SafeArea(
-        bottom: false,
-        child: SizedBox(
-          height: kToolbarHeight,
-          child: Stack(
-            children: [
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 56),
-                  child: Text(
-                    'Prawah Sarthi',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'PT Serif',
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      fontStyle: FontStyle.italic,
-                      height: 1,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Material(
+        color: statusBarColor,
+        child: SafeArea(
+          bottom: false,
+          child: SizedBox(
+            height: kToolbarHeight,
+            child: Stack(
+              children: [
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 56),
+                    child: Text(
+                      'Prawah Sarthi',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'PT Serif',
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        fontStyle: FontStyle.italic,
+                        height: 1,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (onBackPressed != null)
+                if (onBackPressed != null)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    bottom: 8,
+                    child: IconButton(
+                      tooltip: 'Back to Home',
+                      onPressed: onBackPressed,
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                  ),
                 Positioned(
-                  left: 8,
+                  right: 8,
                   top: 8,
                   bottom: 8,
                   child: IconButton(
-                    tooltip: 'Back to Home',
-                    onPressed: onBackPressed,
-                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Open navigation menu',
+                    onPressed: onMenuPressed,
+                    icon: const Icon(Icons.menu),
                   ),
                 ),
-              Positioned(
-                right: 8,
-                top: 8,
-                bottom: 8,
-                child: IconButton(
-                  tooltip: 'Open navigation menu',
-                  onPressed: onMenuPressed,
-                  icon: const Icon(Icons.menu),
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: SizedBox(
+                    height: 1,
+                    child: ColoredBox(color: Color(0xFFDDE3E1)),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

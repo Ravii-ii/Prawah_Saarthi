@@ -42,41 +42,12 @@ class _LoginPageState extends State<LoginPage> {
   final _identityController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  late final StreamSubscription<InternetStatus> _connectivitySubscription;
-  bool? _hasInternet;
   bool _isPasswordVisible = false;
   bool _isSubmitting = false;
   String? _submissionMessage;
 
   @override
-  void initState() {
-    super.initState();
-    _connectivitySubscription = widget._internetConnection.onStatusChange
-        .listen(
-          (status) {
-            if (!mounted) return;
-            setState(() {
-              _hasInternet = status == InternetStatus.connected;
-            });
-          },
-          onError: (Object error) {
-            FlutterError.reportError(
-              FlutterErrorDetails(
-                exception: error,
-                library: 'internet connection monitoring',
-              ),
-            );
-            if (!mounted) return;
-            setState(() {
-              _hasInternet = null;
-            });
-          },
-        );
-  }
-
-  @override
   void dispose() {
-    unawaited(_connectivitySubscription.cancel());
     _identityController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -136,7 +107,6 @@ class _LoginPageState extends State<LoginPage> {
 
       if (!hasInternet) {
         setState(() {
-          _hasInternet = false;
           _submissionMessage = 'No internet connection. Please try again.';
         });
         return;
@@ -212,254 +182,295 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    final connectivityColor = switch (_hasInternet) {
-      true => const Color(0xFF177245),
-      false => const Color(0xFFB42318),
-      null => const Color(0xFF65737E),
-    };
-    final connectivityLabel = switch (_hasInternet) {
-      true => 'Online',
-      false => 'Offline',
-      null => 'Checking connection',
-    };
-
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 116,
-                      height: 116,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(26),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF153D4A)
-                                .withValues(alpha: 0.08),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
-                        child: Image.asset(
-                          'assets/images/prawah_saarthi_logo.png',
-                          fit: BoxFit.contain,
-                          semanticLabel: 'Prawah Saarthi logo',
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: const Color(0xFF003E32),
+        resizeToAvoidBottomInset: true,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            const Positioned.fill(
+              child: Image(
+                key: Key('login-background'),
+                image: AssetImage('assets/images/login_background.png'),
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+              ),
+            ),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  return SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: (constraints.maxHeight - 32).clamp(
+                          0,
+                          double.infinity,
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'Prawah Saarthi',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontFamily: 'PT Serif',
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      fontStyle: FontStyle.italic,
-                      height: 1,
-                      color: Color(0xFF173B4A),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Municipal field operations',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyLarge
-                        ?.copyWith(color: const Color(0xFF667780)),
-                  ),
-                  const SizedBox(height: 18),
-                  Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: connectivityColor.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(30),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _hasInternet == null
-                                ? Icons.sync
-                                : _hasInternet!
-                                ? Icons.wifi
-                                : Icons.wifi_off,
-                            size: 16,
-                            color: connectivityColor,
-                          ),
-                          const SizedBox(width: 7),
-                          Text(
-                            connectivityLabel,
-                            style: TextStyle(
-                              color: connectivityColor,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: const Color(0xFFE5ECEC)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF153D4A)
-                              .withValues(alpha: 0.06),
-                          blurRadius: 28,
-                          offset: const Offset(0, 12),
-                        ),
-                      ],
-                    ),
-                    child: Form(
-                      key: _formKey,
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            'Welcome back',
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(
-                                  color: const Color(0xFF173B4A),
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          const SizedBox(height: 5),
-                          const Text(
-                            'Sign in with your registered account.',
-                            style: TextStyle(
-                              color: Color(0xFF667780),
-                              height: 1.4,
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          const _FieldLabel('Email / Municipal ID'),
-                          const SizedBox(height: 8),
-                          TextFormField(
-                            key: const Key('identity-field'),
-                            controller: _identityController,
-                            keyboardType: TextInputType.emailAddress,
-                            textInputAction: TextInputAction.next,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            validator: _validateIdentity,
-                            onChanged: (_) => _clearSubmissionMessage(),
-                            decoration: _inputDecoration(
-                              hint: 'Email address or Municipal ID',
-                              icon: Icons.badge_outlined,
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-                          const _FieldLabel('Password'),
-                          const SizedBox(height: 8),
-                          TextFormField(
-                            key: const Key('password-field'),
-                            controller: _passwordController,
-                            obscureText: !_isPasswordVisible,
-                            textInputAction: TextInputAction.done,
-                            validator: _validatePassword,
-                            onChanged: (_) => _clearSubmissionMessage(),
-                            onFieldSubmitted: (_) => _submit(),
-                            decoration:
-                                _inputDecoration(
-                                  hint: 'Enter your password',
-                                  icon: Icons.lock_outline,
-                                ).copyWith(
-                                  suffixIcon: IconButton(
-                                    key: const Key(
-                                      'toggle-password-visibility',
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 440),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(height: constraints.maxHeight * 0.08),
+                              Center(
+                                child: Container(
+                                  key: const Key('login-logo-frame'),
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(34),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.3,
+                                      ),
+                                      width: 1.5,
                                     ),
-                                    tooltip: _isPasswordVisible
-                                        ? 'Hide password'
-                                        : 'Show password',
-                                    onPressed: () {
-                                      setState(() {
-                                        _isPasswordVisible =
-                                            !_isPasswordVisible;
-                                      });
-                                    },
-                                    icon: Icon(
-                                      _isPasswordVisible
-                                          ? Icons.visibility_off_outlined
-                                          : Icons.visibility_outlined,
-                                      color: const Color(0xFF667780),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.18,
+                                        ),
+                                        blurRadius: 22,
+                                        offset: const Offset(0, 9),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Container(
+                                    width: 92,
+                                    height: 92,
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(24),
+                                      border: Border.all(
+                                        color: const Color(0xFFCFF5DF)
+                                            .withValues(alpha: 0.5),
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(18),
+                                      child: Image.asset(
+                                        'assets/images/prawah_saarthi_logo.png',
+                                        fit: BoxFit.contain,
+                                        semanticLabel: 'Prawah Sarthi logo',
+                                      ),
                                     ),
                                   ),
                                 ),
-                          ),
-                          if (_submissionMessage != null) ...[
-                            const SizedBox(height: 16),
-                            _ErrorMessage(message: _submissionMessage!),
-                          ],
-                          const SizedBox(height: 24),
-                          SizedBox(
-                            height: 54,
-                            child: FilledButton(
-                              key: const Key('login-button'),
-                              onPressed: _isSubmitting ? null : _submit,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF087D68),
-                                disabledBackgroundColor: const Color(
-                                  0xFF7FAFA4,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
+                              ),
+                              const SizedBox(height: 16),
+                              const Text(
+                                'Prawah Sarthi',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'PT Serif',
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w700,
+                                  fontStyle: FontStyle.italic,
+                                  height: 1.1,
+                                  color: Colors.white,
                                 ),
                               ),
-                              child: _isSubmitting
-                                  ? const SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.5,
-                                        color: Colors.white,
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Municipal Field Operations',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Color(0xFFCFF5DF),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 24),
+                              Container(
+                                padding: const EdgeInsets.all(22),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(24),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.18,
                                       ),
-                                    )
-                                  : const Text(
-                                      'Sign in',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                      blurRadius: 30,
+                                      offset: const Offset(0, 14),
                                     ),
-                            ),
+                                  ],
+                                ),
+                                child: Form(
+                                  key: _formKey,
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Text(
+                                        'Welcome back',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleLarge
+                                            ?.copyWith(
+                                              color: const Color(0xFF173B4A),
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      const Text(
+                                        'Sign in with your registered account.',
+                                        style: TextStyle(
+                                          color: Color(0xFF667780),
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 20),
+                                      const _FieldLabel('Email / Municipal ID'),
+                                      const SizedBox(height: 8),
+                                      TextFormField(
+                                        key: const Key('identity-field'),
+                                        controller: _identityController,
+                                        keyboardType:
+                                            TextInputType.emailAddress,
+                                        textInputAction: TextInputAction.next,
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        validator: _validateIdentity,
+                                        onChanged: (_) =>
+                                            _clearSubmissionMessage(),
+                                        decoration: _inputDecoration(
+                                          hint: 'Email address or Municipal ID',
+                                          icon: Icons.badge_outlined,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                      const _FieldLabel('Password'),
+                                      const SizedBox(height: 8),
+                                      TextFormField(
+                                        key: const Key('password-field'),
+                                        controller: _passwordController,
+                                        obscureText: !_isPasswordVisible,
+                                        textInputAction: TextInputAction.done,
+                                        validator: _validatePassword,
+                                        onChanged: (_) =>
+                                            _clearSubmissionMessage(),
+                                        onFieldSubmitted: (_) => _submit(),
+                                        decoration:
+                                            _inputDecoration(
+                                              hint: 'Enter your password',
+                                              icon: Icons.lock_outline,
+                                            ).copyWith(
+                                              suffixIcon: IconButton(
+                                                key: const Key(
+                                                  'toggle-password-visibility',
+                                                ),
+                                                tooltip: _isPasswordVisible
+                                                    ? 'Hide password'
+                                                    : 'Show password',
+                                                onPressed: () {
+                                                  setState(() {
+                                                    _isPasswordVisible =
+                                                        !_isPasswordVisible;
+                                                  });
+                                                },
+                                                icon: Icon(
+                                                  _isPasswordVisible
+                                                      ? Icons
+                                                            .visibility_off_outlined
+                                                      : Icons
+                                                            .visibility_outlined,
+                                                  color: const Color(
+                                                    0xFF667780,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                      ),
+                                      if (_submissionMessage != null) ...[
+                                        const SizedBox(height: 16),
+                                        _ErrorMessage(
+                                          message: _submissionMessage!,
+                                        ),
+                                      ],
+                                      const SizedBox(height: 22),
+                                      SizedBox(
+                                        height: 54,
+                                        child: FilledButton(
+                                          key: const Key('login-button'),
+                                          onPressed: _isSubmitting
+                                              ? null
+                                              : _submit,
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: const Color(
+                                              0xFF2A5D4C,
+                                            ),
+                                            foregroundColor: Colors.white,
+                                            disabledBackgroundColor:
+                                                const Color(0xFF7FAFA4),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                            ),
+                                          ),
+                                          child: _isSubmitting
+                                              ? const SizedBox(
+                                                  width: 22,
+                                                  height: 22,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 2.5,
+                                                        color: Colors.white,
+                                                      ),
+                                                )
+                                              : const Text(
+                                                  'Sign In',
+                                                  style: TextStyle(
+                                                    fontSize: 16,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              const Text(
+                                'For authorized Prawah Sarthi municipal personnel\n'
+                                'For password assistance, contact your supervisor or administrator.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Color(0xFFCFF5DF),
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'For authorized Prawah Saarthi municipal personnel',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFF73828A), fontSize: 12),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

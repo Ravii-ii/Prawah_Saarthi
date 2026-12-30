@@ -63,6 +63,10 @@ flutter:
 
   assets:
     - assets/images/prawah_saarthi_logo.png
+    - assets/images/login_background.png
+    - assets/images/card_blue.png
+    - assets/images/card_green.png
+    - assets/images/card_orange.png
 
   fonts:
     - family: PT Serif

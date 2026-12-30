@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:internet_connection_checker_plus/internet_connection_checker_plus.dart';
 import 'package:prawah_sarthi/models/task_dashboard_data.dart';
@@ -28,12 +30,46 @@ void main() {
         MaterialApp(home: LoginPage(internetConnection: internetConnection)),
       );
 
-      expect(find.text('Prawah Saarthi'), findsOneWidget);
-      final loginTitle = tester.widget<Text>(find.text('Prawah Saarthi'));
+      expect(find.text('Prawah Sarthi'), findsOneWidget);
+      final loginTitle = tester.widget<Text>(find.text('Prawah Sarthi'));
       expect(loginTitle.style?.fontFamily, 'PT Serif');
-      expect(loginTitle.style?.fontSize, 22);
+      expect(loginTitle.style?.fontSize, 28);
       expect(loginTitle.style?.fontWeight, FontWeight.w700);
       expect(loginTitle.style?.fontStyle, FontStyle.italic);
+      expect(loginTitle.style?.color, Colors.white);
+      expect(find.text('Municipal Field Operations'), findsOneWidget);
+      expect(find.text('Online'), findsNothing);
+      expect(find.text('Offline'), findsNothing);
+      expect(find.text('Checking connection'), findsNothing);
+      final logoFrame = tester.widget<Container>(
+        find.byKey(const Key('login-logo-frame')),
+      );
+      expect(logoFrame.padding, const EdgeInsets.all(10));
+      final logoFrameDecoration = logoFrame.decoration! as BoxDecoration;
+      expect(logoFrameDecoration.color, Colors.white.withValues(alpha: 0.15));
+      expect(logoFrameDecoration.borderRadius, BorderRadius.circular(34));
+      expect(logoFrameDecoration.border!.top.width, 1.5);
+      expect(
+        logoFrameDecoration.border!.top.color,
+        Colors.white.withValues(alpha: 0.3),
+      );
+      expect(logoFrameDecoration.boxShadow, isNotEmpty);
+      expect(find.text('Forgot Password?'), findsNothing);
+      expect(
+        tester.widget<Image>(find.byKey(const Key('login-background'))).image,
+        isA<AssetImage>().having(
+          (image) => image.assetName,
+          'assetName',
+          'assets/images/login_background.png',
+        ),
+      );
+      final statusBarStyle = tester
+          .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+            find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+          )
+          .value;
+      expect(statusBarStyle.statusBarIconBrightness, Brightness.light);
+      expect(statusBarStyle.statusBarColor, Colors.transparent);
       expect(_passwordField(tester).obscureText, isTrue);
 
       await tester.ensureVisible(find.byKey(const Key('login-button')));
@@ -238,6 +274,7 @@ void main() {
     expect(find.text('Online'), findsNothing);
     expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
     expect(find.byKey(const Key('welcome-card')), findsOneWidget);
+    _expectWelcomeCardAsset(tester, 'assets/images/card_orange.png');
     expect(find.text('Work Summary'), findsNothing);
     expect(find.text("Today's Tasks"), findsOneWidget);
     expect(find.text('1 overdue task'), findsNothing);
@@ -297,6 +334,11 @@ void main() {
     expect(find.text('Task Information'), findsNothing);
     expect(find.text('Task Status & Timeline'), findsNothing);
     expect(find.text('Start Task'), findsNothing);
+
+    await tester.tap(find.byTooltip('Back to Home'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskDetailsPage), findsNothing);
+    expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
@@ -407,7 +449,7 @@ void main() {
         .first;
     expect(
       tester.widget<InkWell>(regularTaskInkWell).hoverColor,
-      const Color(0xFFEFEFEF),
+      Colors.transparent,
     );
     await tester.tap(find.text('View'));
     await tester.pumpAndSettle();
@@ -766,6 +808,11 @@ void main() {
   });
 
   testWidgets('crew leader sees assigned workers on tasks', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final authenticationService = _FakeAuthenticationService(
       roleClaim: 'crew_leader',
     );
@@ -817,6 +864,26 @@ void main() {
     expect(find.text('Mina Patel'), findsNothing);
     expect(find.text('In Progress'), findsOneWidget);
     expect(find.text('Crew Leader'), findsOneWidget);
+    _expectWelcomeCardAsset(tester, 'assets/images/card_green.png');
+
+    final taskCard = find
+        .ancestor(
+          of: find.text('Inspect drainage line'),
+          matching: find.byType(Card),
+        )
+        .first;
+    expect(tester.widget<Card>(taskCard).color, Colors.white);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(taskCard));
+    await tester.pump();
+    expect(tester.widget<Card>(taskCard).color, const Color(0xFFEFEFEF));
+    await tester.tap(find.text('View Details'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(TaskDetailsPage))).pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Card>(taskCard).color, Colors.white);
+    await mouse.removePointer();
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
@@ -880,6 +947,7 @@ void main() {
     expect(find.text('Crew leader: Ravi Singh'), findsNothing);
     expect(find.text('Status: Inspection Pending'), findsNothing);
     expect(find.text('Inspection'), findsOneWidget);
+    _expectWelcomeCardAsset(tester, 'assets/images/card_blue.png');
     await tester.ensureVisible(find.text('View Details'));
     await tester.tap(find.text('View Details'));
     await tester.pumpAndSettle();
@@ -1072,6 +1140,493 @@ void main() {
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
     expect(find.text('Profile'), findsNWidgets(2));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
+  });
+
+  testWidgets('Tasks tab filters assigned tasks by selected due date', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: 'worker',
+    );
+    final today = DateUtils.dateOnly(DateTime.now());
+    final yesterday = today.subtract(const Duration(days: 1));
+    final rangeStart = today.day > 2
+        ? today.subtract(const Duration(days: 2))
+        : today;
+    final rangeEnd = today.day > 2 ? today : today.add(const Duration(days: 2));
+    final rangeMiddle = rangeStart.add(const Duration(days: 1));
+    EmployeeTask task(String title, DateTime dueDate, {int hour = 18}) =>
+        EmployeeTask(
+          task: TaskRecord(
+            taskId: title,
+            title: title,
+            dueAt: DateTime(
+              dueDate.year,
+              dueDate.month,
+              dueDate.day,
+              hour,
+            ).toIso8601String(),
+            status: 'created',
+          ),
+          crewLeaderName: null,
+          crewLeaderAssigned: false,
+          workerNames: const [],
+        );
+    final taskService = _FakeTaskDashboardService(
+      EmployeeDashboardData(
+        role: UserRole.fieldWorker,
+        firstName: 'Asha',
+        lastName: 'Sharma',
+        tasks: [
+          task('Yesterday task', today.subtract(const Duration(days: 1))),
+          task('Today task', today, hour: 18),
+          task('Tomorrow task', today.add(const Duration(days: 1))),
+          task('Today early task', today, hour: 9),
+        ],
+      ),
+    );
+    final semantics = tester.ensureSemantics();
+
+    void expectStripDateCentered(DateTime date) {
+      final strip = tester.getRect(
+        find.byKey(const PageStorageKey<String>('task-date-strip')),
+      );
+      final chip = tester.getRect(
+        find.byKey(Key('task-date-${date.year}-${date.month}-${date.day}')),
+      );
+      expect((chip.center.dx - strip.center.dx).abs(), lessThan(1));
+    }
+
+    void expectDateChipTextCentered(DateTime date, String dayLabel) {
+      final chipFinder = find.byKey(
+        Key('task-date-${date.year}-${date.month}-${date.day}'),
+      );
+      final chipRect = tester.getRect(chipFinder);
+      final textFinders = find.descendant(
+        of: chipFinder,
+        matching: find.byType(Text),
+      );
+      final dayLabelRect = tester.getRect(textFinders.at(0));
+      final dayNumberRect = tester.getRect(textFinders.at(1));
+
+      expect(tester.widget<Text>(textFinders.at(0)).data, dayLabel);
+      expect((dayLabelRect.center.dx - chipRect.center.dx).abs(), lessThan(1));
+      expect((dayNumberRect.center.dx - chipRect.center.dx).abs(), lessThan(1));
+      expect(dayNumberRect.top - dayLabelRect.bottom, 4);
+      expect(
+        (dayLabelRect.top -
+                chipRect.top -
+                (chipRect.bottom - dayNumberRect.bottom))
+            .abs(),
+        lessThan(1),
+      );
+    }
+
+    String formatRange(DateTime start, DateTime end) {
+      String month(int value) => const [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ][value - 1];
+      final startYear = start.year == end.year ? '' : ' ${start.year}';
+      return '${start.day} ${month(start.month)}$startYear – '
+          '${end.day} ${month(end.month)} ${end.year}';
+    }
+
+    String formatSingleDate(DateTime date) {
+      final weekday = const [
+        'Mon',
+        'Tue',
+        'Wed',
+        'Thu',
+        'Fri',
+        'Sat',
+        'Sun',
+      ][date.weekday - 1];
+      final month = const [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ][date.month - 1];
+      return '$weekday, ${date.day} $month ${date.year}';
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tasks').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Showing today\'s tasks'), findsOneWidget);
+    expect(find.text('Today task'), findsOneWidget);
+    expect(find.text('Today early task'), findsOneWidget);
+    expect(find.text('Yesterday task'), findsNothing);
+    expect(find.text('Tomorrow task'), findsNothing);
+    expectStripDateCentered(today);
+    expectDateChipTextCentered(today, 'Today');
+    final yesterdayLabel = const [
+      'Mon',
+      'Tue',
+      'Wed',
+      'Thu',
+      'Fri',
+      'Sat',
+      'Sun',
+    ][yesterday.weekday - 1];
+    expectDateChipTextCentered(yesterday, yesterdayLabel);
+
+    await tester.tap(
+      find.byKey(
+        Key('task-date-${yesterday.year}-${yesterday.month}-${yesterday.day}'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Showing past tasks'), findsOneWidget);
+    expect(find.text('Yesterday task'), findsOneWidget);
+    expect(find.text('Today task'), findsNothing);
+    expectStripDateCentered(yesterday);
+    expectDateChipTextCentered(yesterday, yesterdayLabel);
+    expectDateChipTextCentered(today, 'Today');
+
+    await tester.timedDrag(
+      find.byKey(const PageStorageKey<String>('task-date-strip')),
+      const Offset(-66, 0),
+      const Duration(milliseconds: 300),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Showing today\'s tasks'), findsOneWidget);
+    expect(find.text('Today task'), findsOneWidget);
+    expectStripDateCentered(today);
+
+    await tester.tap(find.byKey(const Key('select-task-today')));
+    await tester.pumpAndSettle();
+    expect(find.text('Showing today\'s tasks'), findsOneWidget);
+    expect(find.text('Today task'), findsOneWidget);
+    expectStripDateCentered(today);
+
+    await tester.tap(find.byKey(const Key('select-task-date')));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    final pickerLocalizations = MaterialLocalizations.of(
+      tester.element(find.byType(Dialog)),
+    );
+    Future<void> tapRangeDate(DateTime date) async {
+      final label = RegExp(
+        '${date.day}, ${pickerLocalizations.formatFullDate(date)}',
+      );
+      await tester.tap(find.bySemanticsLabel(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tapRangeDate(rangeStart);
+    await tapRangeDate(rangeEnd);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text(formatRange(rangeStart, rangeEnd)), findsOneWidget);
+    final includesYesterday =
+        !yesterday.isBefore(rangeStart) && !yesterday.isAfter(rangeEnd);
+    expect(
+      find.text('Yesterday task'),
+      includesYesterday ? findsOneWidget : findsNothing,
+    );
+    expect(find.text('Today task'), findsOneWidget);
+    expect(find.text('Today early task'), findsOneWidget);
+    expect(
+      find.text('Tomorrow task'),
+      rangeEnd.isAfter(today) ? findsOneWidget : findsNothing,
+    );
+    expectStripDateCentered(rangeStart);
+    final startChipMaterial = tester.widget<Material>(
+      find
+          .ancestor(
+            of: find.byKey(
+              Key(
+                'task-date-${rangeStart.year}-${rangeStart.month}-${rangeStart.day}',
+              ),
+            ),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(startChipMaterial.color, const Color(0xFF087D68));
+    final middleChipMaterial = tester.widget<Material>(
+      find
+          .ancestor(
+            of: find.byKey(
+              Key(
+                'task-date-${rangeMiddle.year}-${rangeMiddle.month}-${rangeMiddle.day}',
+              ),
+            ),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(middleChipMaterial.color, const Color(0xFFDDF2E5));
+
+    final selectedRangeLabel = formatRange(rangeStart, rangeEnd);
+    await tester.tap(find.text('Dashboard').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tasks').last);
+    await tester.pumpAndSettle();
+    expect(find.text(selectedRangeLabel), findsOneWidget);
+    expect(find.text('Today task'), findsOneWidget);
+    expectStripDateCentered(rangeStart);
+
+    await tester.tap(find.text('Today task'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskDetailsPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(selectedRangeLabel), findsOneWidget);
+    expect(find.text('Today task'), findsOneWidget);
+    expectStripDateCentered(rangeStart);
+
+    final loadCountBeforeRefresh = taskService.dashboardLoadCount;
+    await tester.drag(
+      find.byKey(const PageStorageKey<String>('tasks-screen-list')),
+      const Offset(0, 400),
+    );
+    await tester.pumpAndSettle();
+    expect(taskService.dashboardLoadCount, loadCountBeforeRefresh + 1);
+    expect(find.text(selectedRangeLabel), findsOneWidget);
+    expect(find.text('Today task'), findsOneWidget);
+
+    await tester.timedDrag(
+      find.byKey(const PageStorageKey<String>('task-date-strip')),
+      const Offset(-66, 0),
+      const Duration(milliseconds: 300),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(formatRange(rangeStart, rangeEnd)), findsOneWidget);
+    expect(
+      find.text('Yesterday task'),
+      includesYesterday ? findsOneWidget : findsNothing,
+    );
+    expect(find.text('Today task'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('select-task-today')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Select Date · ${formatSingleDate(today)}'),
+      findsOneWidget,
+    );
+    expect(find.text('Yesterday task'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('select-task-date')));
+    await tester.pumpAndSettle();
+    final sameDayLocalizations = MaterialLocalizations.of(
+      tester.element(find.byType(Dialog)),
+    );
+    final sameDayLabel = RegExp(
+      '${today.day}, ${sameDayLocalizations.formatFullDate(today)}',
+    );
+    await tester.tap(find.bySemanticsLabel(sameDayLabel));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel(sameDayLabel));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Select Date · ${formatSingleDate(today)}'),
+      findsOneWidget,
+    );
+    expect(find.text('Today task'), findsOneWidget);
+
+    final twoDaysAfterToday = today.add(const Duration(days: 2));
+    await tester.tap(
+      find.byKey(
+        Key(
+          'task-date-${twoDaysAfterToday.year}-'
+          '${twoDaysAfterToday.month}-${twoDaysAfterToday.day}',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Showing upcoming tasks'), findsOneWidget);
+    expect(find.text('No tasks in this period'), findsOneWidget);
+
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
+  });
+
+  testWidgets('task details returns to Tasks and preserves its view', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: 'worker',
+    );
+    final today = DateUtils.dateOnly(DateTime.now());
+    List<EmployeeTask> tasksWithStatus(String lastTaskStatus) => [
+      for (var index = 0; index < 12; index++)
+        EmployeeTask(
+          task: TaskRecord(
+            taskId: 'TASK-$index',
+            title: 'Task $index',
+            dueAt: DateTime(
+              today.year,
+              today.month,
+              today.day,
+              18,
+            ).toIso8601String(),
+            status: index == 11 ? lastTaskStatus : 'assigned',
+          ),
+          crewLeaderName: null,
+          crewLeaderAssigned: false,
+          workerNames: const [],
+        ),
+    ];
+    final taskService = _FakeTaskDashboardService(
+      EmployeeDashboardData(
+        role: UserRole.fieldWorker,
+        firstName: 'Asha',
+        lastName: 'Sharma',
+        tasks: tasksWithStatus('assigned'),
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tasks').last);
+    await tester.pumpAndSettle();
+    final dateField = find.descendant(
+      of: find.byKey(const Key('select-task-date')),
+      matching: find.byType(Text),
+    );
+    final selectedDateLabel = tester.widget<Text>(dateField).data;
+    final tasksScrollable = find.byType(Scrollable).first;
+    final strip = find.byKey(const PageStorageKey<String>('task-date-strip'));
+    final todayChip = find.byKey(
+      Key('task-date-${today.year}-${today.month}-${today.day}'),
+    );
+    final stripCenterX = tester.getRect(strip).center.dx;
+    final chipCenterX = tester.getRect(todayChip).center.dx;
+    await tester.scrollUntilVisible(
+      find.text('Task 11'),
+      300,
+      scrollable: tasksScrollable,
+    );
+
+    final listScrollOffset = tester
+        .state<ScrollableState>(tasksScrollable)
+        .position
+        .pixels;
+
+    await tester.tap(find.text('Task 11'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskDetailsPage), findsOneWidget);
+    taskService.dashboard = EmployeeDashboardData(
+      role: UserRole.fieldWorker,
+      firstName: 'Asha',
+      lastName: 'Sharma',
+      tasks: tasksWithStatus('in_progress'),
+    );
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TaskDetailsPage), findsNothing);
+    expect(
+      (tester.state<ScrollableState>(tasksScrollable).position.pixels -
+              listScrollOffset)
+          .abs(),
+      lessThan(1),
+    );
+    expect(find.text('In Progress'), findsOneWidget);
+    final listOffsetBeforeTabSwitch = tester
+        .state<ScrollableState>(tasksScrollable)
+        .position
+        .pixels;
+    await tester.tap(find.text('Dashboard').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tasks').last);
+    await tester.pumpAndSettle();
+    expect(
+      (tester.state<ScrollableState>(tasksScrollable).position.pixels -
+              listOffsetBeforeTabSwitch)
+          .abs(),
+      lessThan(1),
+    );
+    expect(find.text('In Progress'), findsOneWidget);
+    tester.state<ScrollableState>(tasksScrollable).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(dateField).data, selectedDateLabel);
+    expect((tester.getRect(strip).center.dx - stripCenterX).abs(), lessThan(1));
+    expect(
+      (tester.getRect(todayChip).center.dx - chipCenterX).abs(),
+      lessThan(1),
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Task 11'),
+      300,
+      scrollable: tasksScrollable,
+    );
+    final secondListScrollOffset = tester
+        .state<ScrollableState>(tasksScrollable)
+        .position
+        .pixels;
+    await tester.tap(find.text('Task 11'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskDetailsPage), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to Home'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TaskDetailsPage), findsNothing);
+    expect(
+      (tester.state<ScrollableState>(tasksScrollable).position.pixels -
+              secondListScrollOffset)
+          .abs(),
+      lessThan(1),
+    );
+    expect(find.text('In Progress'), findsOneWidget);
+    tester.state<ScrollableState>(tasksScrollable).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(dateField).data, selectedDateLabel);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
@@ -1579,6 +2134,28 @@ LeaveRequest _leaveRequest({
 }
 
 Future<void> _noOpAsync() async {}
+
+void _expectWelcomeCardAsset(WidgetTester tester, String assetName) {
+  final imageFinder = find.byKey(const Key('welcome-card-background'));
+  final image = tester.widget<Image>(imageFinder);
+  expect(
+    image.image,
+    isA<AssetImage>().having(
+      (asset) => asset.assetName,
+      'assetName',
+      assetName,
+    ),
+  );
+  expect(image.fit, BoxFit.cover);
+  final transform = tester.widget<Transform>(
+    find.ancestor(of: imageFinder, matching: find.byType(Transform)).first,
+  );
+  expect(transform.transform.getMaxScaleOnAxis(), closeTo(1.05, 0.001));
+  expect(
+    tester.widget<Card>(find.byKey(const Key('welcome-card'))).clipBehavior,
+    Clip.antiAlias,
+  );
+}
 
 InternetConnection _testInternetConnection() {
   return InternetConnection.createInstance(
