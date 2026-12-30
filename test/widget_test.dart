@@ -238,8 +238,11 @@ void main() {
     expect(find.text('Online'), findsNothing);
     expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
     expect(find.byKey(const Key('welcome-card')), findsOneWidget);
-    expect(find.text('Work Summary'), findsOneWidget);
+    expect(find.text('Work Summary'), findsNothing);
     expect(find.text("Today's Tasks"), findsOneWidget);
+    expect(find.text('1 overdue task'), findsNothing);
+    expect(find.textContaining('Clear blocked drain, due'), findsNothing);
+    expect(find.text('0 of 1 completed'), findsOneWidget);
     expect(find.textContaining('Completed includes Verified'), findsNothing);
     expect(find.text('Clear blocked drain'), findsOneWidget);
     expect(find.text('Due: 29/12/2026 00:00'), findsOneWidget);
@@ -253,8 +256,12 @@ void main() {
           .abs(),
       lessThan(24),
     );
-    expect(find.text('1'), findsNWidgets(2));
-    expect(find.text('0'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      0,
+    );
     expect(taskService.dashboardLoadCount, 1);
 
     await tester.ensureVisible(find.byKey(const Key('refresh-today-tasks')));
@@ -290,6 +297,228 @@ void main() {
     expect(find.text('Task Information'), findsNothing);
     expect(find.text('Task Status & Timeline'), findsNothing);
     expect(find.text('Start Task'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
+  });
+
+  testWidgets('overdue section opens cards on the next screen', (tester) async {
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: 'crew_leader',
+    );
+    final now = DateTime.now();
+    String dueLabel(DateTime value) {
+      final local = value.toLocal();
+      String twoDigits(int number) => number.toString().padLeft(2, '0');
+      return 'Due: ${twoDigits(local.day)}/${twoDigits(local.month)}/${local.year} '
+          '${twoDigits(local.hour)}:${twoDigits(local.minute)} (Overdue)';
+    }
+
+    EmployeeTask task(
+      String id,
+      String status,
+      DateTime dueAt, {
+      required String priority,
+    }) => EmployeeTask(
+      task: TaskRecord(
+        taskId: id,
+        title: id,
+        dueAt: dueAt.toIso8601String(),
+        status: status,
+        priority: priority,
+      ),
+      crewLeaderName: null,
+      crewLeaderAssigned: false,
+      workerNames: const [],
+    );
+    Finder dotWithColor(Color color) => find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration! as BoxDecoration).shape == BoxShape.circle &&
+          (widget.decoration! as BoxDecoration).color == color,
+      skipOffstage: false,
+    );
+    final taskService = _FakeTaskDashboardService(
+      EmployeeDashboardData(
+        role: UserRole.crewLeader,
+        firstName: 'Ravi',
+        lastName: 'Singh',
+        tasks: [
+          task(
+            'Oldest overdue',
+            'Created',
+            now.subtract(const Duration(days: 3)),
+            priority: 'Low',
+          ),
+          task(
+            'Recent overdue',
+            'Assigned',
+            now.subtract(const Duration(days: 1)),
+            priority: 'Urgent',
+          ),
+          task(
+            'Completed overdue',
+            'Completed',
+            now.subtract(const Duration(days: 4)),
+            priority: 'Medium',
+          ),
+          task(
+            'Future task',
+            'Created',
+            now.add(const Duration(days: 1)),
+            priority: 'High',
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 overdue tasks'), findsOneWidget);
+    expect(find.textContaining('Oldest overdue, due'), findsOneWidget);
+    expect(find.text('Oldest overdue'), findsNothing);
+    expect(find.text('Recent overdue'), findsNothing);
+    expect(find.text('1 of 2 completed'), findsOneWidget);
+    expect(dotWithColor(const Color(0xFFE5B53A)), findsOneWidget);
+    expect(dotWithColor(const Color(0xFFEC8332)), findsOneWidget);
+    final regularTaskCard = find
+        .ancestor(
+          of: find.text('Completed overdue', skipOffstage: false),
+          matching: find.byType(Card),
+        )
+        .first;
+    expect(tester.widget<Card>(regularTaskCard).color, Colors.white);
+    final regularTaskInkWell = find
+        .descendant(of: regularTaskCard, matching: find.byType(InkWell))
+        .first;
+    expect(
+      tester.widget<InkWell>(regularTaskInkWell).hoverColor,
+      const Color(0xFFEFEFEF),
+    );
+    await tester.tap(find.text('View'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Overdue Tasks'), findsOneWidget);
+    expect(find.text("Today's Tasks"), findsNothing);
+    expect(find.text('Oldest overdue'), findsOneWidget);
+    expect(find.text('Recent overdue'), findsOneWidget);
+    expect(find.text('Completed overdue'), findsNothing);
+    expect(find.text('Future task'), findsNothing);
+    expect(find.text('Overdue'), findsNWidgets(2));
+    expect(dotWithColor(const Color(0xFF4CB565)), findsOneWidget);
+    expect(dotWithColor(const Color(0xFFD9534A)), findsOneWidget);
+    expect(
+      find.text(dueLabel(now.subtract(const Duration(days: 3)))),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNWidgets(2));
+    final overdueBadge = find.text('Overdue').first;
+    expect(
+      tester.widget<Text>(overdueBadge).style?.color,
+      const Color(0xFFB3261E),
+    );
+    final overdueBadgeContainer = find
+        .ancestor(of: overdueBadge, matching: find.byType(Container))
+        .first;
+    expect(
+      (tester.widget<Container>(overdueBadgeContainer).decoration
+              as BoxDecoration)
+          .color,
+      const Color(0xFFFBE3E1),
+    );
+    expect(
+      find.byWidgetPredicate((widget) {
+        return widget is ColoredBox && widget.color == const Color(0xFFC5352C);
+      }),
+      findsNWidgets(2),
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
+  });
+
+  testWidgets('refresh updates overdue and completion progress', (
+    tester,
+  ) async {
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: 'worker',
+    );
+    final now = DateTime.now();
+    EmployeeTask task(String status) => EmployeeTask(
+      task: TaskRecord(
+        taskId: 'TASK-REFRESH',
+        title: 'Refresh task',
+        dueAt: now.subtract(const Duration(days: 1)).toIso8601String(),
+        status: status,
+      ),
+      crewLeaderName: null,
+      crewLeaderAssigned: false,
+      workerNames: const [],
+    );
+    final taskService = _FakeTaskDashboardService(
+      EmployeeDashboardData(
+        role: UserRole.fieldWorker,
+        firstName: 'Asha',
+        lastName: 'Sharma',
+        tasks: [task('Assigned')],
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 overdue task'), findsOneWidget);
+    expect(find.text('0 of 1 completed'), findsNothing);
+
+    taskService.dashboard = EmployeeDashboardData(
+      role: UserRole.fieldWorker,
+      firstName: 'Asha',
+      lastName: 'Sharma',
+      tasks: [task('In Progress')],
+    );
+    await tester.tap(find.byKey(const Key('refresh-today-tasks')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 overdue task'), findsNothing);
+    expect(find.text('In Progress'), findsOneWidget);
+    expect(find.text('0 of 1 completed'), findsOneWidget);
+
+    taskService.dashboard = EmployeeDashboardData(
+      role: UserRole.fieldWorker,
+      firstName: 'Asha',
+      lastName: 'Sharma',
+      tasks: [task('Completed')],
+    );
+    await tester.tap(find.byKey(const Key('refresh-today-tasks')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 of 1 completed'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      1,
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
@@ -1429,7 +1658,7 @@ class _FakeTaskDashboardService implements TaskDashboardService {
     this.taskError,
   });
 
-  final EmployeeDashboardData dashboard;
+  EmployeeDashboardData dashboard;
   final Completer<List<EmployeeTask>>? pendingTasks;
   final Completer<EmployeeProfile>? pendingProfile;
   final Object? profileError;

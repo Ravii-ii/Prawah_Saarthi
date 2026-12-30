@@ -231,7 +231,7 @@ class _DashboardPageState extends State<DashboardPage> {
     });
   }
 
-  void _openTaskDetails(String taskId) {
+  Future<void> _openTaskDetails(String taskId) async {
     final service = widget.taskDashboardService;
     if (service == null) return;
     final profile = _employeeProfile;
@@ -242,7 +242,7 @@ class _DashboardPageState extends State<DashboardPage> {
         break;
       }
     }
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TaskDetailsPage(
           taskId: taskId,
@@ -257,6 +257,26 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
       ),
     );
+    if (mounted) await _loadDashboardData();
+  }
+
+  void _openOverdueTasks(List<EmployeeTask> tasks) {
+    final role = _role;
+    if (role == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _OverdueTasksPage(
+          tasks: tasks,
+          role: role,
+          onOpenTask: _openOverdueTaskDetails,
+        ),
+      ),
+    );
+  }
+
+  Future<List<EmployeeTask>> _openOverdueTaskDetails(String taskId) async {
+    await _openTaskDetails(taskId);
+    return _findOverdueTasks(_dashboardData?.tasks ?? const []);
   }
 
   void _returnToDashboardHome() {
@@ -496,6 +516,7 @@ class _DashboardPageState extends State<DashboardPage> {
         error: _tasksError ?? _profileError,
         onRetry: _loadDashboardData,
         onOpenTask: _openTaskDetails,
+        onOpenOverdueTasks: _openOverdueTasks,
       ),
       1 => _TasksTab(
         dashboard: _dashboardData,
@@ -528,6 +549,7 @@ class _HomeTab extends StatelessWidget {
     required this.error,
     required this.onRetry,
     required this.onOpenTask,
+    required this.onOpenOverdueTasks,
   });
 
   final String? name;
@@ -538,6 +560,7 @@ class _HomeTab extends StatelessWidget {
   final String? error;
   final Future<void> Function() onRetry;
   final ValueChanged<String> onOpenTask;
+  final ValueChanged<List<EmployeeTask>> onOpenOverdueTasks;
 
   @override
   Widget build(BuildContext context) {
@@ -547,6 +570,9 @@ class _HomeTab extends StatelessWidget {
     final roleLabel =
         role?.label ??
         (isProfileLoading ? 'Loading your role…' : 'Role unavailable');
+    final overdueTasks = isTasksLoading
+        ? const <EmployeeTask>[]
+        : _findOverdueTasks(dashboard?.tasks ?? const []);
 
     return RefreshIndicator(
       onRefresh: onRetry,
@@ -587,8 +613,11 @@ class _HomeTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          _TodaySummarySection(dashboard: dashboard, isLoading: isTasksLoading),
-          const SizedBox(height: 22),
+          _OverdueTasksSection(
+            tasks: overdueTasks,
+            onTap: () => onOpenOverdueTasks(overdueTasks),
+          ),
+          if (overdueTasks.isNotEmpty) const SizedBox(height: 22),
           _TodayTasksSection(
             dashboard: dashboard,
             isLoading: isTasksLoading,
@@ -602,120 +631,77 @@ class _HomeTab extends StatelessWidget {
   }
 }
 
-class _TodaySummarySection extends StatelessWidget {
-  const _TodaySummarySection({
-    required this.dashboard,
-    required this.isLoading,
-  });
+class _OverdueTasksSection extends StatelessWidget {
+  const _OverdueTasksSection({required this.tasks, required this.onTap});
 
-  final EmployeeDashboardData? dashboard;
-  final bool isLoading;
+  final List<EmployeeTask> tasks;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Work Summary',
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            color: const Color(0xFF173B4A),
-            fontWeight: FontWeight.w700,
+    if (tasks.isEmpty) return const SizedBox.shrink();
+    final oldestTask = tasks.first.task;
+    final title = oldestTask.title?.trim().isNotEmpty == true
+        ? oldestTask.title!.trim()
+        : oldestTask.taskId;
+    final dueDate = oldestTask.dueAt?.trim().isNotEmpty == true
+        ? oldestTask.dueAt
+        : oldestTask.dueDate;
+
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        key: const Key('overdue-section'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDF0EC),
+            border: Border.all(color: const Color(0xFFE9B8A8)),
+            borderRadius: BorderRadius.circular(18),
           ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _SummaryCard(
-                title: 'Assigned',
-                count: dashboard?.assignedCount,
-                isLoading: isLoading,
-                icon: Icons.assignment_outlined,
-                color: const Color(0xFF087D68),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _SummaryCard(
-                title: 'Completed',
-                count: dashboard?.completedCount,
-                isLoading: isLoading,
-                icon: Icons.check_circle_outline,
-                color: const Color(0xFF177245),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _SummaryCard(
-                title: 'Pending',
-                count: dashboard?.pendingCount,
-                isLoading: isLoading,
-                icon: Icons.pending_actions_outlined,
-                color: const Color(0xFFB54708),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({
-    required this.title,
-    required this.count,
-    required this.isLoading,
-    required this.icon,
-    required this.color,
-  });
-
-  final String title;
-  final int? count;
-  final bool isLoading;
-  final IconData icon;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      color: color.withValues(alpha: 0.08),
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: color.withValues(alpha: 0.22)),
-      ),
-      child: SizedBox(
-        height: 108,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 10),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+          child: Row(
             children: [
-              Icon(icon, color: color, size: 20),
-              const SizedBox(height: 4),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  isLoading || count == null ? '—' : '$count',
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 25,
-                    fontWeight: FontWeight.w800,
-                  ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${tasks.length} overdue ${tasks.length == 1 ? 'task' : 'tasks'}',
+                      style: const TextStyle(
+                        color: Color(0xFF9C2F12),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$title, due ${_formatTaskDate(dueDate)}',
+                      style: const TextStyle(
+                        color: Color(0xFF51403B),
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 2),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  style: const TextStyle(
-                    color: Color(0xFF465B65),
-                    fontSize: 12,
+              const SizedBox(width: 12),
+              Container(
+                key: const Key('view-overdue-tasks'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 14,
+                ),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF9C2F12),
+                  borderRadius: BorderRadius.all(Radius.circular(32)),
+                ),
+                child: const Text(
+                  'View',
+                  style: TextStyle(
+                    color: Colors.white,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -745,7 +731,16 @@ class _TodayTasksSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tasks = dashboard?.tasks ?? const <EmployeeTask>[];
+    final assignedTasks = dashboard?.tasks ?? const <EmployeeTask>[];
+    final overdueTaskIds = _findOverdueTasks(assignedTasks)
+        .map((entry) => entry.task.taskId)
+        .toSet();
+    final tasks = assignedTasks
+        .where((entry) => !overdueTaskIds.contains(entry.task.taskId))
+        .toList();
+    final completedCount = tasks
+        .where((entry) => _isCompletedTask(entry.task.status))
+        .length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -768,7 +763,25 @@ class _TodayTasksSection extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        if (tasks.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            '$completedCount of ${tasks.length} completed',
+            style: const TextStyle(color: Color(0xFF465B65), fontSize: 14),
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: completedCount / tasks.length,
+              minHeight: 6,
+              color: const Color(0xFF367C68),
+              backgroundColor: const Color(0xFFE5ECEC),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ] else
+          const SizedBox(height: 12),
         if (isLoading)
           const Center(
             child: Padding(
@@ -796,6 +809,58 @@ class _TodayTasksSection extends StatelessWidget {
             if (entry != tasks.last) const SizedBox(height: 12),
           ],
       ],
+    );
+  }
+}
+
+class _OverdueTasksPage extends StatefulWidget {
+  const _OverdueTasksPage({
+    required this.tasks,
+    required this.role,
+    required this.onOpenTask,
+  });
+
+  final List<EmployeeTask> tasks;
+  final UserRole role;
+  final Future<List<EmployeeTask>> Function(String taskId) onOpenTask;
+
+  @override
+  State<_OverdueTasksPage> createState() => _OverdueTasksPageState();
+}
+
+class _OverdueTasksPageState extends State<_OverdueTasksPage> {
+  late List<EmployeeTask> _tasks;
+
+  @override
+  void initState() {
+    super.initState();
+    _tasks = widget.tasks;
+  }
+
+  Future<void> _openTask(String taskId) async {
+    final updatedTasks = await widget.onOpenTask(taskId);
+    if (!mounted) return;
+    setState(() => _tasks = updatedTasks);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Overdue Tasks')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          for (final entry in _tasks) ...[
+            _TaskCard(
+              entry: entry,
+              role: widget.role,
+              isOverdue: true,
+              onTap: () => _openTask(entry.task.taskId),
+            ),
+            if (entry != _tasks.last) const SizedBox(height: 12),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -828,11 +893,13 @@ class _TaskCard extends StatelessWidget {
     required this.entry,
     required this.role,
     required this.onTap,
+    this.isOverdue = false,
   });
 
   final EmployeeTask entry;
   final UserRole role;
   final VoidCallback onTap;
+  final bool isOverdue;
 
   @override
   Widget build(BuildContext context) {
@@ -841,85 +908,105 @@ class _TaskCard extends StatelessWidget {
         .trim()
         .toLowerCase()
         .replaceAll(RegExp(r'[\s-]+'), '_');
-    final displayStatus =
-        role == UserRole.inspector && normalizedStatus == 'submitted'
+    final displayStatus = isOverdue
+        ? 'overdue'
+        : role == UserRole.inspector && normalizedStatus == 'submitted'
         ? 'inspection_pending'
         : task.status;
     final statusLabel = _formatEmployeeTaskStatus(displayStatus, role: role);
     return Card(
-      color: Colors.white,
+      color: isOverdue ? const Color(0xFFFDF3F2) : Colors.white,
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Color(0xFFE5ECEC)),
+        side: BorderSide(
+          color: isOverdue ? const Color(0xFFEBC4C1) : const Color(0xFFE5ECEC),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        hoverColor: const Color(0xFFEFEFEF),
+        child: Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Text(
-                      task.title?.isNotEmpty == true
-                          ? task.title!
-                          : task.taskId,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF173B4A),
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          task.title?.isNotEmpty == true
+                              ? task.title!
+                              : task.taskId,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF173B4A),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      _EmployeeTaskStatusChip(
+                        label: statusLabel,
+                        status: displayStatus,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  _EmployeeTaskStatusChip(
-                    label: statusLabel,
-                    status: displayStatus,
+                  const SizedBox(height: 10),
+                  _TaskInfoLine(
+                    icon: Icons.location_on_outlined,
+                    label: task.address?.isNotEmpty == true
+                        ? task.address!
+                        : 'Address not provided',
+                  ),
+                  const SizedBox(height: 7),
+                  _TaskInfoLine(
+                    icon: Icons.event_outlined,
+                    label:
+                        'Due: ${_formatTaskDate(isOverdue ? task.dueAt ?? task.dueDate : task.dueDate ?? task.dueAt)}'
+                        '${isOverdue ? ' (Overdue)' : ''}',
+                    color: isOverdue ? const Color(0xFFB3261E) : null,
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _TaskInfoLine(
+                          icon: Icons.flag_outlined,
+                          label: 'Priority: ${_formatLabel(task.priority)}',
+                          leading: _PriorityDot(priority: task.priority),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: onTap,
+                        icon: const Icon(Icons.open_in_new),
+                        label: const Text('View Details'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              _TaskInfoLine(
-                icon: Icons.location_on_outlined,
-                label: task.address?.isNotEmpty == true
-                    ? task.address!
-                    : 'Address not provided',
+            ),
+            if (isOverdue)
+              const Positioned(
+                left: 1,
+                top: 1,
+                bottom: 1,
+                width: 5,
+                child: ColoredBox(color: Color(0xFFC5352C)),
               ),
-              const SizedBox(height: 7),
-              _TaskInfoLine(
-                icon: Icons.event_outlined,
-                label: 'Due: ${_formatTaskDate(task.dueDate ?? task.dueAt)}',
-              ),
-              const SizedBox(height: 2),
-              Row(
-                children: [
-                  Expanded(
-                    child: _TaskInfoLine(
-                      icon: Icons.flag_outlined,
-                      label: 'Priority: ${_formatLabel(task.priority)}',
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: onTap,
-                    icon: const Icon(Icons.open_in_new),
-                    label: const Text('View Details'),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -939,15 +1026,43 @@ class _EmployeeTaskStatusChip extends StatelessWidget {
       '_',
     );
     final color = switch (normalized) {
+      'overdue' => const Color(0xFFB3261E),
       'completed' || 'verified' || 'closed' => const Color(0xFF39805A),
       'inspection_pending' || 'submitted' => const Color(0xFF7963A7),
       'in_progress' => const Color(0xFF347F8C),
       _ => const Color(0xFF596D83),
     };
+    if (normalized == 'overdue') {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFBE3E1),
+          border: Border.all(color: const Color(0xFFEBC4C1)),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.warning_amber_rounded, color: color, size: 14),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
+        color: normalized == 'overdue'
+            ? const Color(0xFFFDF0EC)
+            : color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
@@ -963,10 +1078,17 @@ class _EmployeeTaskStatusChip extends StatelessWidget {
 }
 
 class _TaskInfoLine extends StatelessWidget {
-  const _TaskInfoLine({required this.icon, required this.label});
+  const _TaskInfoLine({
+    required this.icon,
+    required this.label,
+    this.color,
+    this.leading,
+  });
 
   final IconData icon;
   final String label;
+  final Color? color;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -974,15 +1096,48 @@ class _TaskInfoLine extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 17, color: const Color(0xFF087D68)),
+        leading ??
+            Icon(icon, size: 17, color: color ?? const Color(0xFF087D68)),
         const SizedBox(width: 6),
         Flexible(
           child: Text(
             label,
-            style: const TextStyle(color: Color(0xFF465B65), height: 1.3),
+            style: TextStyle(
+              color: color ?? const Color(0xFF465B65),
+              height: 1.3,
+            ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PriorityDot extends StatelessWidget {
+  const _PriorityDot({required this.priority});
+
+  final String? priority;
+
+  @override
+  Widget build(BuildContext context) {
+    final normalized = (priority ?? '').trim().toLowerCase();
+    final color = switch (normalized) {
+      'low' => const Color(0xFF4CB565),
+      'medium' => const Color(0xFFE5B53A),
+      'high' => const Color(0xFFEC8332),
+      'urgent' => const Color(0xFFD9534A),
+      _ => const Color(0xFF65737E),
+    };
+    return SizedBox(
+      width: 17,
+      height: 17,
+      child: Center(
+        child: Container(
+          width: 12,
+          height: 12,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+      ),
     );
   }
 }
@@ -1054,6 +1209,68 @@ String _formatTaskDate(String? value) {
   String twoDigits(int number) => number.toString().padLeft(2, '0');
   return '${twoDigits(local.day)}/${twoDigits(local.month)}/${local.year} '
       '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
+}
+
+List<EmployeeTask> _findOverdueTasks(List<EmployeeTask> tasks) {
+  final now = DateTime.now();
+  final overdue = tasks.where((entry) {
+    final task = entry.task;
+    final dueAt = task.dueAt?.trim();
+    final dueDate = task.dueDate?.trim();
+    final deadline = DateTime.tryParse(
+      dueAt?.isNotEmpty == true ? dueAt! : dueDate ?? '',
+    );
+    return deadline != null &&
+        deadline.isBefore(now) &&
+        !_isCompletedTask(task.status) &&
+        !_hasTaskStarted(task);
+  }).toList();
+  overdue.sort((first, second) {
+    final firstDeadline = _taskDeadline(first);
+    final secondDeadline = _taskDeadline(second);
+    if (firstDeadline == null) return 1;
+    if (secondDeadline == null) return -1;
+    return firstDeadline.compareTo(secondDeadline);
+  });
+  return overdue;
+}
+
+DateTime? _taskDeadline(EmployeeTask entry) {
+  final task = entry.task;
+  final dueAt = task.dueAt?.trim();
+  final dueDate = task.dueDate?.trim();
+  return DateTime.tryParse(dueAt?.isNotEmpty == true ? dueAt! : dueDate ?? '');
+}
+
+bool _isCompletedTask(String? status) {
+  final normalized = (status ?? '').trim().toLowerCase().replaceAll(
+    RegExp(r'[\s-]+'),
+    '_',
+  );
+  return const {'completed', 'verified', 'closed'}.contains(normalized);
+}
+
+bool _hasTaskStarted(TaskRecord task) {
+  final normalized = (task.status ?? '').trim().toLowerCase().replaceAll(
+    RegExp(r'[\s-]+'),
+    '_',
+  );
+  if (const {
+    'in_progress',
+    'blocked',
+    'submitted',
+    'inspection_pending',
+    'rework',
+    'rejected',
+    'verified',
+    'completed',
+    'closed',
+  }.contains(normalized)) {
+    return true;
+  }
+  return normalized == 'pending' &&
+      (task.submittedAt?.trim().isNotEmpty == true ||
+          task.blockedReason?.trim().isNotEmpty == true);
 }
 
 String _formatLabel(String? value) {
