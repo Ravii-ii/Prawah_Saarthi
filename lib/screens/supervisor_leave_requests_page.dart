@@ -5,11 +5,17 @@ import 'package:flutter/material.dart';
 import '../models/leave_request.dart';
 import '../services/leave_request_service.dart';
 import '../widgets/leave_request_widgets.dart';
+import '../widgets/prawah_navigation.dart';
 
 class SupervisorLeaveRequestsPage extends StatefulWidget {
-  const SupervisorLeaveRequestsPage({super.key, required this.service});
+  const SupervisorLeaveRequestsPage({
+    super.key,
+    required this.service,
+    this.navigationDrawer,
+  });
 
   final LeaveRequestService service;
+  final Widget? navigationDrawer;
 
   @override
   State<SupervisorLeaveRequestsPage> createState() =>
@@ -18,6 +24,7 @@ class SupervisorLeaveRequestsPage extends StatefulWidget {
 
 class _SupervisorLeaveRequestsPageState
     extends State<SupervisorLeaveRequestsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   static const _statusFilters = [
     ('All Requests', 'all'),
     ('Pending', 'pending'),
@@ -244,13 +251,27 @@ class _SupervisorLeaveRequestsPageState
     }).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Leave Requests')),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: widget.navigationDrawer,
       body: RefreshIndicator(
         onRefresh: _refreshRequests,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
+            Text(
+              'Leave Requests',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: const Color(0xFF173B4A),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 12),
             LayoutBuilder(
               builder: (context, constraints) {
                 final columns = constraints.maxWidth < 520 ? 2 : 3;

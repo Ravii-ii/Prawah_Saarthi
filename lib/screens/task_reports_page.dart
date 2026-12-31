@@ -8,6 +8,7 @@ import '../models/task_dashboard_data.dart';
 import '../models/task_report.dart';
 import '../services/task_report_service.dart';
 import '../widgets/photo_capture_page.dart';
+import '../widgets/prawah_navigation.dart';
 import '../widgets/task_date_picker.dart';
 
 DateTime _indiaToday() => DateUtils.dateOnly(
@@ -29,11 +30,13 @@ class EmployeeTaskReportsTab extends StatefulWidget {
     required this.profile,
     required this.service,
     this.active = true,
+    this.navigationDrawer,
   });
 
   final EmployeeProfile profile;
   final TaskReportService service;
   final bool active;
+  final Widget? navigationDrawer;
 
   @override
   State<EmployeeTaskReportsTab> createState() => _EmployeeTaskReportsTabState();
@@ -136,6 +139,7 @@ class _EmployeeTaskReportsTabState extends State<EmployeeTaskReportsTab> {
         builder: (_) => TaskReportFormPage(
           profile: widget.profile,
           service: widget.service,
+          navigationDrawer: widget.navigationDrawer,
         ),
       ),
     );
@@ -144,8 +148,11 @@ class _EmployeeTaskReportsTabState extends State<EmployeeTaskReportsTab> {
   Future<void> _openReport(TaskReport report) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            TaskReportDetailsPage(report: report, service: widget.service),
+        builder: (_) => TaskReportDetailsPage(
+          report: report,
+          service: widget.service,
+          navigationDrawer: widget.navigationDrawer,
+        ),
       ),
     );
   }
@@ -255,10 +262,12 @@ class TaskReportFormPage extends StatefulWidget {
     super.key,
     required this.profile,
     required this.service,
+    this.navigationDrawer,
   });
 
   final EmployeeProfile profile;
   final TaskReportService service;
+  final Widget? navigationDrawer;
 
   @override
   State<TaskReportFormPage> createState() => _TaskReportFormPageState();
@@ -266,6 +275,7 @@ class TaskReportFormPage extends StatefulWidget {
 
 class _TaskReportFormPageState extends State<TaskReportFormPage> {
   static const _maxPhotoBytes = 10 * 1024 * 1024;
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final _formKey = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _description = TextEditingController();
@@ -322,8 +332,11 @@ class _TaskReportFormPageState extends State<TaskReportFormPage> {
     final capture = await Navigator.of(context)
         .push<({Uint8List bytes, DateTime capturedAt})>(
           MaterialPageRoute<({Uint8List bytes, DateTime capturedAt})>(
-            builder: (_) =>
-                PhotoCapturePage(camera: camera, title: 'Capture report photo'),
+            builder: (_) => PhotoCapturePage(
+              camera: camera,
+              title: 'Capture report photo',
+              navigationDrawer: widget.navigationDrawer,
+            ),
           ),
         );
     if (capture == null || !mounted) return;
@@ -375,113 +388,132 @@ class _TaskReportFormPageState extends State<TaskReportFormPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Report New Task')),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: widget.navigationDrawer,
       body: Form(
         key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextFormField(
-              key: const Key('report-title'),
-              controller: _title,
-              enabled: !_isSubmitting,
-              maxLength: 200,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Title',
-                border: OutlineInputBorder(),
-              ),
-              validator: (value) => _requiredValue(value, 200),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              key: const Key('report-description'),
-              controller: _description,
-              enabled: !_isSubmitting,
-              maxLength: 5000,
-              maxLines: 4,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Description',
-                alignLabelWithHint: true,
-                border: OutlineInputBorder(),
-              ),
-              validator: (value) => _requiredValue(value, 5000),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              key: const Key('report-location'),
-              controller: _location,
-              enabled: !_isSubmitting,
-              maxLength: 500,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Location',
-                border: OutlineInputBorder(),
-              ),
-              validator: (value) => _requiredValue(value, 500),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              key: const Key('report-priority'),
-              initialValue: _priority,
-              decoration: const InputDecoration(
-                labelText: 'Priority',
-                border: OutlineInputBorder(),
-              ),
-              items: const [
-                DropdownMenuItem(value: 'low', child: Text('Low')),
-                DropdownMenuItem(value: 'medium', child: Text('Medium')),
-                DropdownMenuItem(value: 'high', child: Text('High')),
-                DropdownMenuItem(value: 'urgent', child: Text('Urgent')),
-              ],
-              onChanged: _isSubmitting
-                  ? null
-                  : (value) {
-                      if (value != null) setState(() => _priority = value);
-                    },
-            ),
-            const SizedBox(height: 12),
-            if (_photoBytes case final bytes?) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.memory(
-                  bytes,
-                  key: const Key('report-photo-preview'),
-                  height: 190,
-                  fit: BoxFit.cover,
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Task Report',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: const Color(0xFF173B4A),
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                key: const Key('report-photo-remove'),
-                onPressed: _isSubmitting
-                    ? null
-                    : () => setState(() => _photoBytes = null),
-                icon: const Icon(Icons.delete_outline),
-                label: const Text('Remove photo'),
-              ),
-            ] else
-              OutlinedButton.icon(
-                key: const Key('report-photo-capture'),
-                onPressed: _isSubmitting ? null : _capturePhoto,
-                icon: const Icon(Icons.camera_alt_outlined),
-                label: const Text('Add photo (optional)'),
-              ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              key: const Key('report-submit'),
-              onPressed: _isSubmitting ? null : _submit,
-              icon: _isSubmitting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.send_outlined),
-              label: const Text('Submit report'),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('report-title'),
+                  controller: _title,
+                  enabled: !_isSubmitting,
+                  maxLength: 200,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Title',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) => _requiredValue(value, 200),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('report-description'),
+                  controller: _description,
+                  enabled: !_isSubmitting,
+                  maxLength: 5000,
+                  maxLines: 4,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Description',
+                    alignLabelWithHint: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) => _requiredValue(value, 5000),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('report-location'),
+                  controller: _location,
+                  enabled: !_isSubmitting,
+                  maxLength: 500,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Location',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) => _requiredValue(value, 500),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: const Key('report-priority'),
+                  initialValue: _priority,
+                  decoration: const InputDecoration(
+                    labelText: 'Priority',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'low', child: Text('Low')),
+                    DropdownMenuItem(value: 'medium', child: Text('Medium')),
+                    DropdownMenuItem(value: 'high', child: Text('High')),
+                    DropdownMenuItem(value: 'urgent', child: Text('Urgent')),
+                  ],
+                  onChanged: _isSubmitting
+                      ? null
+                      : (value) {
+                          if (value != null) setState(() => _priority = value);
+                        },
+                ),
+                const SizedBox(height: 12),
+                if (_photoBytes case final bytes?) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(
+                      bytes,
+                      key: const Key('report-photo-preview'),
+                      height: 190,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    key: const Key('report-photo-remove'),
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => setState(() => _photoBytes = null),
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Remove photo'),
+                  ),
+                ] else
+                  OutlinedButton.icon(
+                    key: const Key('report-photo-capture'),
+                    onPressed: _isSubmitting ? null : _capturePhoto,
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    label: const Text('Add photo (optional)'),
+                  ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  key: const Key('report-submit'),
+                  onPressed: _isSubmitting ? null : _submit,
+                  icon: _isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send_outlined),
+                  label: const Text('Submit report'),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -496,6 +528,7 @@ class SupervisorTaskReportsTab extends StatefulWidget {
     this.active = true,
     this.visible = true,
     this.onPendingCountChanged,
+    this.navigationDrawer,
   });
 
   final TaskReportService service;
@@ -503,6 +536,7 @@ class SupervisorTaskReportsTab extends StatefulWidget {
   final bool active;
   final bool visible;
   final ValueChanged<int>? onPendingCountChanged;
+  final Widget? navigationDrawer;
 
   @override
   State<SupervisorTaskReportsTab> createState() =>
@@ -601,6 +635,7 @@ class _SupervisorTaskReportsTabState extends State<SupervisorTaskReportsTab> {
           report: report,
           service: widget.service,
           onAccept: widget.onAccept,
+          navigationDrawer: widget.navigationDrawer,
         ),
       ),
     );
@@ -766,11 +801,13 @@ class SupervisorTaskReportDetailPage extends StatefulWidget {
     required this.report,
     required this.service,
     required this.onAccept,
+    this.navigationDrawer,
   });
 
   final TaskReport report;
   final TaskReportService service;
   final Future<TaskRecord?> Function(TaskReport report) onAccept;
+  final Widget? navigationDrawer;
 
   @override
   State<SupervisorTaskReportDetailPage> createState() =>
@@ -779,6 +816,7 @@ class SupervisorTaskReportDetailPage extends StatefulWidget {
 
 class _SupervisorTaskReportDetailPageState
     extends State<SupervisorTaskReportDetailPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _isReviewing = false;
 
   Future<String?> _requestRejectionReason() {
@@ -847,9 +885,28 @@ class _SupervisorTaskReportDetailPageState
     final report = widget.report;
     final isPending = report.status == 'pending';
     return Scaffold(
-      appBar: AppBar(title: const Text('Task Report')),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: widget.navigationDrawer,
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Task Report',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: const Color(0xFF173B4A),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
           Expanded(
             child: _TaskReportDetails(
               report: report,
@@ -952,21 +1009,54 @@ class _ReportRejectionDialogState extends State<_ReportRejectionDialog> {
   }
 }
 
-class TaskReportDetailsPage extends StatelessWidget {
+class TaskReportDetailsPage extends StatefulWidget {
   const TaskReportDetailsPage({
     super.key,
     required this.report,
     required this.service,
+    this.navigationDrawer,
   });
 
   final TaskReport report;
   final TaskReportService service;
+  final Widget? navigationDrawer;
+
+  @override
+  State<TaskReportDetailsPage> createState() => _TaskReportDetailsPageState();
+}
+
+class _TaskReportDetailsPageState extends State<TaskReportDetailsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   @override
   Widget build(BuildContext context) {
+    final report = widget.report;
     return Scaffold(
-      appBar: AppBar(title: const Text('Task Report')),
-      body: _TaskReportDetails(report: report, service: service),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: widget.navigationDrawer,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              'Task Report',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: const Color(0xFF173B4A),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Expanded(
+            child: _TaskReportDetails(report: report, service: widget.service),
+          ),
+        ],
+      ),
     );
   }
 }

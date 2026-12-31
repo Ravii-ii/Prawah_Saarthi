@@ -20,7 +20,7 @@ class PrawahAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Size get preferredSize =>
-      Size.fromHeight(floating ? kToolbarHeight + 16 : kToolbarHeight);
+      Size.fromHeight(floating ? kToolbarHeight + 20 : kToolbarHeight);
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +57,6 @@ class PrawahAppBar extends StatelessWidget implements PreferredSizeWidget {
                         fontFamily: 'PT Serif',
                         fontSize: 22,
                         fontWeight: FontWeight.w700,
-                        fontStyle: FontStyle.italic,
                         height: 1,
                       ),
                     ),
@@ -105,12 +104,13 @@ class PrawahAppBar extends StatelessWidget implements PreferredSizeWidget {
     return SafeArea(
       bottom: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
         child: Container(
+          key: const Key('floating-prawah-app-bar'),
           height: kToolbarHeight,
           decoration: BoxDecoration(
             color: Colors.white,
-            border: Border.all(color: const Color(0xFFD5DBDD)),
+            border: Border.all(color: const Color(0xFFE0E5E8)),
             borderRadius: BorderRadius.circular(18),
             boxShadow: [
               BoxShadow(
@@ -120,42 +120,77 @@ class PrawahAppBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             ],
           ),
-          child: Row(
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              const SizedBox(width: 10),
-              Image.asset(
-                key: const Key('common-app-logo'),
-                'assets/images/prawah_saarthi_logo.png',
-                width: 34,
-                height: 34,
-                fit: BoxFit.contain,
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Prawah Sarthi',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'PT Serif',
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF173B4A),
-                    height: 1,
+              Positioned.fill(
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal:
+                          onBackPressed == null &&
+                              onNotificationsPressed != null
+                          ? 96
+                          : 56,
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Prawah Sarthi',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontFamily: 'PT Serif',
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF173B4A),
+                          height: 1,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: 'Notifications',
-                onPressed: onNotificationsPressed,
-                icon: _NotificationBell(count: unreadNotificationCount),
+              Positioned(
+                left: 4,
+                top: 0,
+                bottom: 0,
+                child: onBackPressed != null
+                    ? Tooltip(
+                        message: 'Back to Home',
+                        child: BackButton(onPressed: onBackPressed),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Image.asset(
+                          key: const Key('common-app-logo'),
+                          'assets/images/prawah_saarthi_logo.png',
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
               ),
-              IconButton(
-                tooltip: 'Open navigation menu',
-                onPressed: onMenuPressed,
-                icon: const _StaggeredMenuIcon(),
+              Positioned(
+                right: 4,
+                top: 0,
+                bottom: 0,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (onBackPressed == null && onNotificationsPressed != null)
+                      IconButton(
+                        tooltip: 'Notifications',
+                        onPressed: onNotificationsPressed,
+                        icon: _NotificationBell(count: unreadNotificationCount),
+                      ),
+                    IconButton(
+                      tooltip: 'Open navigation menu',
+                      onPressed: onMenuPressed,
+                      icon: const _StaggeredMenuIcon(),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(width: 4),
             ],
           ),
         ),

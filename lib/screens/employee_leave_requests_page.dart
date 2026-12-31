@@ -6,6 +6,7 @@ import '../models/leave_request.dart';
 import '../models/task_dashboard_data.dart';
 import '../services/leave_request_service.dart';
 import '../widgets/leave_request_widgets.dart';
+import '../widgets/prawah_navigation.dart';
 
 class EmployeeLeaveRequestsPage extends StatefulWidget {
   const EmployeeLeaveRequestsPage({
@@ -14,12 +15,14 @@ class EmployeeLeaveRequestsPage extends StatefulWidget {
     required this.service,
     this.active = true,
     this.embedded = false,
+    this.navigationDrawer,
   });
 
   final EmployeeProfile profile;
   final LeaveRequestService service;
   final bool active;
   final bool embedded;
+  final Widget? navigationDrawer;
 
   @override
   State<EmployeeLeaveRequestsPage> createState() =>
@@ -27,6 +30,7 @@ class EmployeeLeaveRequestsPage extends StatefulWidget {
 }
 
 class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final _formKey = GlobalKey<FormState>();
   final _reasonController = TextEditingController();
   StreamSubscription<List<LeaveRequest>>? _requestsSubscription;
@@ -185,6 +189,16 @@ class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
     final content = ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (!widget.embedded) ...[
+          Text(
+            'Request Leave',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              color: const Color(0xFF173B4A),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(18),
@@ -308,7 +322,13 @@ class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
     );
     if (widget.embedded) return content;
     return Scaffold(
-      appBar: AppBar(title: const Text('Request Leave')),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: widget.navigationDrawer,
       body: content,
     );
   }

@@ -3,15 +3,19 @@ import 'dart:async';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
+import 'prawah_navigation.dart';
+
 class PhotoCapturePage extends StatefulWidget {
   const PhotoCapturePage({
     super.key,
     required this.camera,
     required this.title,
+    this.navigationDrawer,
   });
 
   final CameraDescription camera;
   final String title;
+  final Widget? navigationDrawer;
 
   @override
   State<PhotoCapturePage> createState() => _PhotoCapturePageState();
@@ -19,6 +23,7 @@ class PhotoCapturePage extends StatefulWidget {
 
 class _PhotoCapturePageState extends State<PhotoCapturePage>
     with WidgetsBindingObserver {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   CameraController? _controller;
   String? _errorMessage;
   bool _isInitializing = true;
@@ -129,87 +134,106 @@ class _PhotoCapturePageState extends State<PhotoCapturePage>
         ? previewSize.width
         : previewSize.height;
     return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(widget.title),
+      key: _scaffoldKey,
+      backgroundColor: const Color(0xFFF4F8F8),
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
       ),
-      body: _isInitializing
-          ? const Center(child: CircularProgressIndicator(color: Colors.white))
-          : _errorMessage != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _errorMessage!,
-                      style: const TextStyle(color: Colors.white),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: _initializeCamera,
-                      child: const Text('Try again'),
-                    ),
-                  ],
+      endDrawer: widget.navigationDrawer,
+      body: ColoredBox(
+        color: Colors.black,
+        child: _isInitializing
+            ? const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              )
+            : _errorMessage != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _errorMessage!,
+                        style: const TextStyle(color: Colors.white),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _initializeCamera,
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            )
-          : controller == null
-          ? const Center(
-              child: Text(
-                'Camera is unavailable.',
-                style: TextStyle(color: Colors.white),
-              ),
-            )
-          : Stack(
-              fit: StackFit.expand,
-              children: [
-                Positioned.fill(
-                  child: ClipRect(
-                    child: FittedBox(
-                      fit: BoxFit.cover,
-                      child: SizedBox(
-                        width: previewWidth,
-                        height: previewHeight,
-                        child: CameraPreview(controller),
+              )
+            : controller == null
+            ? const Center(
+                child: Text(
+                  'Camera is unavailable.',
+                  style: TextStyle(color: Colors.white),
+                ),
+              )
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned(
+                    top: 16,
+                    left: 16,
+                    child: Text(
+                      widget.title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 20,
-                  child: SafeArea(
-                    top: false,
-                    child: Center(
-                      child: IconButton.filled(
-                        tooltip: 'Take photo',
-                        onPressed: _isCapturing ? null : _capture,
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: Colors.black,
-                          fixedSize: const Size(68, 68),
+                  Positioned.fill(
+                    child: ClipRect(
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          width: previewWidth,
+                          height: previewHeight,
+                          child: CameraPreview(controller),
                         ),
-                        icon: _isCapturing
-                            ? const SizedBox(
-                                width: 26,
-                                height: 26,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.camera_alt, size: 32),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 20,
+                    child: SafeArea(
+                      top: false,
+                      child: Center(
+                        child: IconButton.filled(
+                          tooltip: 'Take photo',
+                          onPressed: _isCapturing ? null : _capture,
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black,
+                            fixedSize: const Size(68, 68),
+                          ),
+                          icon: _isCapturing
+                              ? const SizedBox(
+                                  width: 26,
+                                  height: 26,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.camera_alt, size: 32),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }

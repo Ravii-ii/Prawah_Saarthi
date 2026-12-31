@@ -258,7 +258,10 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => SupervisorLeaveRequestsPage(service: service),
+        builder: (_) => SupervisorLeaveRequestsPage(
+          service: service,
+          navigationDrawer: _navigationDrawer(),
+        ),
       ),
     );
   }
@@ -282,6 +285,16 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     ),
   ];
 
+  PrawahNavigationDrawer _navigationDrawer() => PrawahNavigationDrawer(
+    displayName: widget.profile.displayName,
+    email: widget.email,
+    roleName: widget.profile.role.label,
+    accentColor: const Color(0xFF7454A5),
+    isSigningOut: widget.isSigningOut,
+    onSignOut: widget.onSignOut,
+    items: _navigationItems(),
+  );
+
   void _showReportTab() => setState(() => _selectedTab = 3);
 
   void _setPendingReportCount(int count) {
@@ -299,10 +312,34 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Analytics')),
-          body: _ReportsTab(dashboard: dashboard),
-        ),
+        builder: (_) {
+          final scaffoldKey = GlobalKey<ScaffoldState>();
+          return Scaffold(
+            key: scaffoldKey,
+            appBar: PrawahAppBar(
+              floating: true,
+              onBackPressed: () => Navigator.of(context).maybePop(),
+              onMenuPressed: () => scaffoldKey.currentState?.openEndDrawer(),
+            ),
+            endDrawer: _navigationDrawer(),
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'Analytics',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      color: const Color(0xFF173B4A),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Expanded(child: _ReportsTab(dashboard: dashboard)),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -345,15 +382,7 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
         onNotificationsPressed: _showNotifications,
         floating: true,
       ),
-      endDrawer: PrawahNavigationDrawer(
-        displayName: widget.profile.displayName,
-        email: widget.email,
-        roleName: widget.profile.role.label,
-        accentColor: const Color(0xFF7454A5),
-        isSigningOut: widget.isSigningOut,
-        onSignOut: widget.onSignOut,
-        items: _navigationItems(),
-      ),
+      endDrawer: _navigationDrawer(),
       body: Column(
         children: [
           if (widget.signOutError != null)
@@ -491,6 +520,7 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
           active: true,
           visible: _selectedTab == 3,
           onPendingCountChanged: _setPendingReportCount,
+          navigationDrawer: _navigationDrawer(),
         )
       else
         const Center(child: Text('Task reports are not configured.')),
@@ -656,25 +686,26 @@ class _HomeTab extends StatelessWidget {
         Container(
           key: const Key('supervisor-quick-actions'),
           decoration: BoxDecoration(
-            border: Border.all(color: const Color(0xFFD5DBDD), width: 1),
+            color: Colors.white,
+            border: Border.all(color: const Color(0xFFE0E5E8), width: 1),
             borderRadius: BorderRadius.circular(16),
           ),
           padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _SectionHeader(title: 'Quick actions'),
+              Row(
+                children: [
+                  const Expanded(child: _SectionHeader(title: 'Quick actions')),
+                  const Icon(Icons.reorder, size: 18, color: Color(0xFF71808A)),
+                ],
+              ),
               const SizedBox(height: 12),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  const columns = 3;
-                  const spacing = 12.0;
-                  final width =
-                      (constraints.maxWidth - spacing * (columns - 1)) /
-                      columns;
-                  return Wrap(
-                    spacing: spacing,
-                    runSpacing: spacing,
+                  const spacing = 8.0;
+                  final width = (constraints.maxWidth - spacing * 2) / 3;
+                  return Row(
                     children: [
                       _QuickActionButton(
                         key: const Key('quick-action-create-task'),
@@ -683,6 +714,7 @@ class _HomeTab extends StatelessWidget {
                         icon: Icons.add,
                         onPressed: onCreateTask,
                       ),
+                      const SizedBox(width: spacing),
                       _QuickActionButton(
                         key: const Key('quick-action-assign-task'),
                         width: width,
@@ -690,6 +722,7 @@ class _HomeTab extends StatelessWidget {
                         icon: Icons.group_add_outlined,
                         onPressed: onAssignNewTask,
                       ),
+                      const SizedBox(width: spacing),
                       _QuickActionButton(
                         key: const Key('quick-action-report'),
                         width: width,
@@ -1732,6 +1765,7 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
       appBar: PrawahAppBar(
         onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
         onBackPressed: widget.onBackPressed,
+        floating: true,
       ),
       endDrawer: PrawahNavigationDrawer(
         displayName: widget.profile?.displayName,
@@ -2228,6 +2262,7 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
       appBar: PrawahAppBar(
         onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
         onBackPressed: widget.onBackPressed,
+        floating: true,
       ),
       endDrawer: PrawahNavigationDrawer(
         displayName: widget.profile?.displayName,
@@ -2850,15 +2885,22 @@ class _QuickActionButton extends StatefulWidget {
 }
 
 class _QuickActionButtonState extends State<_QuickActionButton> {
-  static const _teal = Color(0xFF3F8C82);
   static const _pressedColor = Color(0xFFE3E6E8);
 
   bool _isPressed = false;
 
   @override
   Widget build(BuildContext context) {
+    final isNarrow = widget.width < 94;
+    final isVeryNarrow = widget.width < 78;
+    final circleSize = isVeryNarrow
+        ? 22.0
+        : isNarrow
+        ? 26.0
+        : 32.0;
     return SizedBox(
       width: widget.width,
+      height: 60,
       child: Material(
         borderRadius: BorderRadius.circular(12),
         color: Colors.transparent,
@@ -2872,27 +2914,61 @@ class _QuickActionButtonState extends State<_QuickActionButton> {
           borderRadius: BorderRadius.circular(12),
           child: Ink(
             decoration: BoxDecoration(
-              color: _isPressed ? _pressedColor : Colors.white,
-              border: Border.all(color: _teal),
+              color: _isPressed ? _pressedColor : const Color(0xFFF7F9FA),
+              border: Border.all(color: const Color(0xFFE0E5E8)),
               borderRadius: BorderRadius.circular(12),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF142B38).withValues(alpha: 0.06),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
+            padding: EdgeInsets.symmetric(
+              horizontal: isVeryNarrow
+                  ? 2
+                  : isNarrow
+                  ? 4
+                  : 8,
+              vertical: 4,
+            ),
+            child: Row(
               children: [
-                Icon(widget.icon, size: 22, color: _teal),
-                const SizedBox(height: 6),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
+                Container(
+                  width: circleSize,
+                  height: circleSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFF9BAAB1)),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    widget.icon,
+                    size: isNarrow ? 15 : 18,
+                    color: const Color(0xFF172E49),
+                  ),
+                ),
+                SizedBox(
+                  width: isVeryNarrow
+                      ? 2
+                      : isNarrow
+                      ? 4
+                      : 7,
+                ),
+                Expanded(
                   child: Text(
                     widget.label,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: const TextStyle(
-                      color: _teal,
-                      fontSize: 12,
+                    maxLines: 2,
+                    style: TextStyle(
+                      color: const Color(0xFF172E49),
+                      fontSize: isVeryNarrow
+                          ? 10
+                          : isNarrow
+                          ? 11
+                          : 12,
                       fontWeight: FontWeight.w600,
+                      height: 1.15,
                     ),
                   ),
                 ),

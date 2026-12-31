@@ -798,6 +798,15 @@ void main() {
     expect(appBarTitle.style?.fontSize, 20);
     expect(appBarTitle.style?.fontWeight, FontWeight.w700);
     expect(appBarTitle.style?.fontStyle, isNot(FontStyle.italic));
+    expect(
+      (tester.getRect(find.text('Prawah Sarthi')).center.dx -
+              tester
+                  .getRect(find.byKey(const Key('floating-prawah-app-bar')))
+                  .center
+                  .dx)
+          .abs(),
+      lessThan(1),
+    );
     expect(find.byKey(const Key('common-app-logo')), findsOneWidget);
     expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
     _expectWelcomeRoleBadge(tester, 'SUPERVISOR');
@@ -1621,7 +1630,7 @@ void main() {
     expect(actionRects[2].right, lessThanOrEqualTo(320));
     expect(
       find.descendant(of: quickActionPanel, matching: find.byType(Wrap)),
-      findsOneWidget,
+      findsNothing,
     );
 
     await tester.tap(reportAction);
@@ -2754,6 +2763,8 @@ void main() {
     );
     await tester.tap(find.text('Report New Task'));
     await tester.pumpAndSettle();
+    expect(find.text('Task Report'), findsOneWidget);
+    expect(find.byType(BackButton), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const Key('report-title')),

@@ -82,6 +82,16 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     }
   }
 
+  PrawahNavigationDrawer _navigationDrawer() => PrawahNavigationDrawer(
+    displayName: widget.employeeProfile?.displayName,
+    email: widget.email,
+    roleName: widget.employeeProfile?.role.label,
+    accentColor: widget.menuAccentColor,
+    isSigningOut: widget.isSigningOut,
+    onSignOut: widget.onSignOut,
+    items: widget.navigationItems,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -351,6 +361,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             builder: (_) => PhotoCapturePage(
               camera: camera,
               title: 'Capture task evidence',
+              navigationDrawer: _navigationDrawer(),
             ),
           ),
         );
@@ -650,16 +661,9 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
       appBar: PrawahAppBar(
         onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
         onBackPressed: _goToHome,
+        floating: true,
       ),
-      endDrawer: PrawahNavigationDrawer(
-        displayName: widget.employeeProfile?.displayName,
-        email: widget.email,
-        roleName: widget.employeeProfile?.role.label,
-        accentColor: widget.menuAccentColor,
-        isSigningOut: widget.isSigningOut,
-        onSignOut: widget.onSignOut,
-        items: widget.navigationItems,
-      ),
+      endDrawer: _navigationDrawer(),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _loadError != null

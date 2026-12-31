@@ -333,6 +333,7 @@ class _DashboardPageState extends State<DashboardPage> {
           tasks: tasks,
           role: role,
           onOpenTask: _openOverdueTaskDetails,
+          navigationDrawer: _navigationDrawer(),
         ),
       ),
     );
@@ -437,6 +438,7 @@ class _DashboardPageState extends State<DashboardPage> {
           recipientId: profile.userId,
           service: service,
           accentColor: _roleAccent(profile.role),
+          navigationDrawer: _navigationDrawer(),
         ),
       ),
     );
@@ -458,8 +460,11 @@ class _DashboardPageState extends State<DashboardPage> {
           if (!mounted) return;
           await Navigator.of(context).push<void>(
             MaterialPageRoute<void>(
-              builder: (_) =>
-                  TaskReportDetailsPage(report: report, service: reportService),
+              builder: (_) => TaskReportDetailsPage(
+                report: report,
+                service: reportService,
+                navigationDrawer: _navigationDrawer(),
+              ),
             ),
           );
         case 'leave_request':
@@ -474,8 +479,10 @@ class _DashboardPageState extends State<DashboardPage> {
           if (!mounted) return;
           await Navigator.of(context).push<void>(
             MaterialPageRoute<void>(
-              builder: (_) =>
-                  EmployeeLeaveNotificationDetailsPage(request: request),
+              builder: (_) => EmployeeLeaveNotificationDetailsPage(
+                request: request,
+                navigationDrawer: _navigationDrawer(),
+              ),
             ),
           );
         default:
@@ -509,8 +516,11 @@ class _DashboardPageState extends State<DashboardPage> {
     }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            EmployeeLeaveRequestsPage(profile: profile, service: service),
+        builder: (_) => EmployeeLeaveRequestsPage(
+          profile: profile,
+          service: service,
+          navigationDrawer: _navigationDrawer(),
+        ),
       ),
     );
   }
@@ -518,16 +528,55 @@ class _DashboardPageState extends State<DashboardPage> {
   void _openMapPage() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Map')),
-          body: const _BackendUnavailablePage(
-            title: 'Map',
-            description:
-                'No authorized task-location data source is configured. '
-                'Locations are not available in this app yet.',
-          ),
-        ),
+        builder: (_) {
+          final scaffoldKey = GlobalKey<ScaffoldState>();
+          return Scaffold(
+            key: scaffoldKey,
+            appBar: PrawahAppBar(
+              floating: true,
+              onBackPressed: () => Navigator.of(context).maybePop(),
+              onMenuPressed: () => scaffoldKey.currentState?.openEndDrawer(),
+            ),
+            endDrawer: _navigationDrawer(),
+            body: const _BackendUnavailablePage(
+              title: 'Map',
+              description:
+                  'No authorized task-location data source is configured. '
+                  'Locations are not available in this app yet.',
+            ),
+          );
+        },
       ),
+    );
+  }
+
+  List<PrawahDrawerItem> _navigationItems(UserRole? role) => [
+    PrawahDrawerItem(
+      label: 'Map',
+      icon: Icons.map_outlined,
+      onTap: _openMapPage,
+    ),
+    if (role == UserRole.crewLeader || role == UserRole.inspector)
+      PrawahDrawerItem(
+        label: 'Request Leave',
+        icon: Icons.event_available_outlined,
+        onTap: _openLeaveRequests,
+      ),
+  ];
+
+  PrawahNavigationDrawer _navigationDrawer() {
+    final profile = _employeeProfile;
+    return PrawahNavigationDrawer(
+      displayName:
+          profile?.displayName ?? widget.authenticationService.userDisplayName,
+      email: widget.authenticationService.userEmail,
+      roleName: profile?.role.label,
+      accentColor: profile == null
+          ? const Color(0xFF087D68)
+          : _roleAccent(profile.role),
+      isSigningOut: _isSigningOut,
+      onSignOut: _signOut,
+      items: _navigationItems(profile?.role),
     );
   }
 
@@ -596,29 +645,7 @@ class _DashboardPageState extends State<DashboardPage> {
         unreadNotificationCount: _unreadNotificationCount,
         floating: true,
       ),
-      endDrawer: PrawahNavigationDrawer(
-        displayName:
-            _employeeProfile?.displayName ??
-            widget.authenticationService.userDisplayName,
-        email: widget.authenticationService.userEmail,
-        roleName: role?.label,
-        accentColor: role == null ? const Color(0xFF087D68) : _roleAccent(role),
-        isSigningOut: _isSigningOut,
-        onSignOut: _signOut,
-        items: [
-          PrawahDrawerItem(
-            label: 'Map',
-            icon: Icons.map_outlined,
-            onTap: _openMapPage,
-          ),
-          if (role == UserRole.crewLeader || role == UserRole.inspector)
-            PrawahDrawerItem(
-              label: 'Request Leave',
-              icon: Icons.event_available_outlined,
-              onTap: _openLeaveRequests,
-            ),
-        ],
-      ),
+      endDrawer: _navigationDrawer(),
       body: Column(
         children: [
           if (_errorMessage != null)
@@ -702,6 +729,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   profile: _employeeProfile!,
                   service: widget.taskReportService!,
                   active: _selectedTab == 2,
+                  navigationDrawer: _navigationDrawer(),
                 )
               : const _BackendUnavailablePage(
                   title: 'Report',
@@ -1074,17 +1102,20 @@ class _OverdueTasksPage extends StatefulWidget {
     required this.tasks,
     required this.role,
     required this.onOpenTask,
+    required this.navigationDrawer,
   });
 
   final List<EmployeeTask> tasks;
   final UserRole role;
   final Future<List<EmployeeTask>> Function(String taskId) onOpenTask;
+  final Widget navigationDrawer;
 
   @override
   State<_OverdueTasksPage> createState() => _OverdueTasksPageState();
 }
 
 class _OverdueTasksPageState extends State<_OverdueTasksPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late List<EmployeeTask> _tasks;
 
   @override
@@ -1102,10 +1133,24 @@ class _OverdueTasksPageState extends State<_OverdueTasksPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Overdue Tasks')),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+      ),
+      endDrawer: widget.navigationDrawer,
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          Text(
+            'Overdue Tasks',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              color: const Color(0xFF173B4A),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 12),
           for (final entry in _tasks) ...[
             _TaskCard(
               entry: entry,

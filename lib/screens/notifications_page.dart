@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/app_notification.dart';
 import '../models/leave_request.dart';
 import '../services/notification_service.dart';
+import '../widgets/prawah_navigation.dart';
 
 class NotificationsPage extends StatefulWidget {
   const NotificationsPage({
@@ -12,17 +13,20 @@ class NotificationsPage extends StatefulWidget {
     required this.recipientId,
     required this.service,
     required this.accentColor,
+    this.navigationDrawer,
   });
 
   final String recipientId;
   final NotificationService service;
   final Color accentColor;
+  final Widget? navigationDrawer;
 
   @override
   State<NotificationsPage> createState() => _NotificationsPageState();
 }
 
 class _NotificationsPageState extends State<NotificationsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   StreamSubscription<List<AppNotification>>? _subscription;
   List<AppNotification> _notifications = const [];
   String? _errorMessage;
@@ -85,81 +89,106 @@ class _NotificationsPageState extends State<NotificationsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        leading: const BackButton(),
-        title: const Text('Notifications'),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _errorMessage != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  _errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+      endDrawer: widget.navigationDrawer,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              'Notifications',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: const Color(0xFF173B4A),
+                fontWeight: FontWeight.w700,
               ),
-            )
-          : _notifications.isEmpty
-          ? const Center(child: Text('No notifications yet'))
-          : ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: _notifications.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final notification = _notifications[index];
-                return Card(
-                  margin: EdgeInsets.zero,
-                  color: Colors.white,
-                  child: InkWell(
-                    key: Key('notification-${notification.id}'),
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => Navigator.of(context).pop(notification),
+            ),
+          ),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _errorMessage != null
+                ? Center(
                     child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            _notificationIcon(notification.type),
-                            color: widget.accentColor,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  )
+                : _notifications.isEmpty
+                ? const Center(child: Text('No notifications yet'))
+                : ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: _notifications.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final notification = _notifications[index];
+                      return Card(
+                        margin: EdgeInsets.zero,
+                        color: Colors.white,
+                        child: InkWell(
+                          key: Key('notification-${notification.id}'),
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => Navigator.of(context).pop(notification),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  notification.title,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                Icon(
+                                  _notificationIcon(notification.type),
+                                  color: widget.accentColor,
                                 ),
-                                const SizedBox(height: 5),
-                                Text(notification.message),
-                                const SizedBox(height: 8),
-                                Text(
-                                  _formatCreatedAt(
-                                    context,
-                                    notification.createdAt,
-                                  ),
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: const Color(0xFF71808A),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        notification.title,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
+                                      const SizedBox(height: 5),
+                                      Text(notification.message),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        _formatCreatedAt(
+                                          context,
+                                          notification.createdAt,
+                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: const Color(0xFF71808A),
+                                            ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -178,26 +207,41 @@ String _formatCreatedAt(BuildContext context, DateTime dateTime) {
   return '${localizations.formatShortDate(dateTime)} · $time';
 }
 
-class EmployeeLeaveNotificationDetailsPage extends StatelessWidget {
+class EmployeeLeaveNotificationDetailsPage extends StatefulWidget {
   const EmployeeLeaveNotificationDetailsPage({
     super.key,
     required this.request,
+    this.navigationDrawer,
   });
 
   final LeaveRequest request;
+  final Widget? navigationDrawer;
+
+  @override
+  State<EmployeeLeaveNotificationDetailsPage> createState() =>
+      _EmployeeLeaveNotificationDetailsPageState();
+}
+
+class _EmployeeLeaveNotificationDetailsPageState
+    extends State<EmployeeLeaveNotificationDetailsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   @override
   Widget build(BuildContext context) {
+    final request = widget.request;
     final dateRange = request.startDate == request.endDate
         ? MaterialLocalizations.of(context).formatMediumDate(request.startDate)
         : '${MaterialLocalizations.of(context).formatMediumDate(request.startDate)}'
               ' – '
               '${MaterialLocalizations.of(context).formatMediumDate(request.endDate)}';
     return Scaffold(
-      appBar: AppBar(
-        leading: const BackButton(),
-        title: const Text('Leave Request'),
+      key: _scaffoldKey,
+      appBar: PrawahAppBar(
+        floating: true,
+        onBackPressed: () => Navigator.of(context).maybePop(),
+        onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
       ),
+      endDrawer: widget.navigationDrawer,
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
