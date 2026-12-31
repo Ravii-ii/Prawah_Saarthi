@@ -14,6 +14,11 @@ abstract interface class LeaveRequestService {
     required String reason,
   });
 
+  Future<LeaveRequest> loadMyRequest({
+    required String userId,
+    required String requestId,
+  });
+
   Future<List<LeaveRequest>> loadSupervisorRequests();
 
   Future<void> reviewRequest({
@@ -68,6 +73,20 @@ class SupabaseLeaveRequestService implements LeaveRequestService {
           'reason': reason.trim(),
         })
         .select()
+        .single();
+    return LeaveRequest.fromJson(row);
+  }
+
+  @override
+  Future<LeaveRequest> loadMyRequest({
+    required String userId,
+    required String requestId,
+  }) async {
+    final row = await _client
+        .from('leave_requests')
+        .select()
+        .eq('user_id', userId)
+        .eq('id', requestId)
         .single();
     return LeaveRequest.fromJson(row);
   }

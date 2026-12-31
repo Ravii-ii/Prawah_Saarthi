@@ -71,6 +71,10 @@ type SupervisorAuthorization =
   | { profileId: string }
   | { response: Response };
 
+type ReportSubmitterAuthorization =
+  | { profileId: string }
+  | { response: Response };
+
 async function requireSupervisor(
   request: Request,
   authClient: SupabaseClient,
@@ -105,6 +109,50 @@ async function requireSupervisor(
     return {
       response: jsonResponse(403, {
         error: "Only active supervisors can use supervisor tools.",
+      }),
+    };
+  }
+  return { profileId: String(profile.id) };
+}
+
+async function requireReportSubmitter(
+  request: Request,
+  authClient: SupabaseClient,
+  adminClient: SupabaseClient,
+): Promise<ReportSubmitterAuthorization> {
+  const authorization = request.headers.get("Authorization");
+  const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!accessToken) {
+    return { response: jsonResponse(401, { error: "Authentication is required." }) };
+  }
+
+  const { data: authData, error: authError } = await authClient.auth.getUser(
+    accessToken,
+  );
+  if (authError || !authData.user?.email) {
+    return { response: jsonResponse(401, { error: "Authentication is required." }) };
+  }
+
+  const { data: profile, error: profileError } = await adminClient
+    .from("users")
+    .select("id,role,access")
+    .eq("email", authData.user.email)
+    .maybeSingle();
+  if (profileError) {
+    console.error(
+      "login-with-municipal-id: report_submitter_profile_lookup_failed",
+      profileError.code,
+    );
+    return { response: unavailable("report_submitter_profile_lookup_failed") };
+  }
+  if (
+    !profile ||
+    !["crew_leader", "inspector"].includes(supportedRole(profile.role) ?? "") ||
+    !profile.access
+  ) {
+    return {
+      response: jsonResponse(403, {
+        error: "Only active Crew Leaders and Inspectors can submit reports.",
       }),
     };
   }
@@ -148,12 +196,76 @@ Deno.serve(async (request: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
+  if ("action" in body && body.action === "submit_task_report") {
+    const submitterAuth = await requireReportSubmitter(
+      request,
+      authClient,
+      adminClient,
+    );
+    if ("response" in submitterAuth) return submitterAuth.response;
+
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const description = typeof body.description === "string"
+      ? body.description.trim()
+      : "";
+    const location = typeof body.location === "string"
+      ? body.location.trim()
+      : "";
+    const priority = typeof body.priority === "string"
+      ? body.priority.trim().toLowerCase()
+      : "";
+    const photoStoragePath = body.photo_storage_path == null
+      ? null
+      : typeof body.photo_storage_path === "string"
+      ? body.photo_storage_path.trim()
+      : undefined;
+
+    if (
+      !title ||
+      title.length > 200 ||
+      !description ||
+      description.length > 5000 ||
+      !location ||
+      location.length > 500 ||
+      !["low", "medium", "high", "urgent"].includes(priority) ||
+      photoStoragePath === undefined
+    ) {
+      return jsonResponse(400, { error: "Complete the required report details." });
+    }
+
+    const { data: report, error } = await adminClient.rpc("submit_task_report", {
+      p_submitter_id: submitterAuth.profileId,
+      p_title: title,
+      p_description: description,
+      p_location: location,
+      p_priority: priority,
+      p_photo_storage_path: photoStoragePath,
+    });
+    if (error) {
+      console.error(
+        "login-with-municipal-id: task_report_submit_failed",
+        error.code,
+      );
+      if (error.code === "P0001" || error.code === "22023") {
+        return jsonResponse(400, { error: error.message });
+      }
+      return unavailable("task_report_submit_failed");
+    }
+    if (typeof report !== "object" || report === null) {
+      console.error("login-with-municipal-id: task_report_submit_invalid_result");
+      return unavailable("task_report_submit_invalid_result");
+    }
+    return jsonResponse(201, { report });
+  }
+
   if (
     "action" in body &&
     (body.action === "supervisor_dashboard" ||
       body.action === "supervisor_task_details" ||
       body.action === "supervisor_create_task" ||
       body.action === "supervisor_save_assignments" ||
+      body.action === "supervisor_task_reports" ||
+      body.action === "supervisor_review_task_report" ||
       body.action === "supervisor_leave_requests" ||
       body.action === "supervisor_review_leave_request")
   ) {
@@ -234,6 +346,193 @@ Deno.serve(async (request: Request) => {
           return [{ ...leaveRequest, employee }];
         }),
       });
+    }
+
+    if (body.action === "supervisor_task_reports") {
+      const reports: Record<string, unknown>[] = [];
+      const pageSize = 500;
+
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await adminClient
+          .from("task_reports")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (error) {
+          console.error(
+            "login-with-municipal-id: supervisor_task_reports_lookup_failed",
+            error.code,
+          );
+          return unavailable("supervisor_task_reports_lookup_failed");
+        }
+        reports.push(...(data ?? []));
+        if ((data?.length ?? 0) < pageSize) break;
+      }
+
+      const submitterIds = [
+        ...new Set(
+          reports
+            .map((report) => report.submitted_by)
+            .filter((id): id is string => typeof id === "string" && isUuid(id)),
+        ),
+      ];
+      const { data: submitters, error: submittersError } =
+        submitterIds.length === 0
+          ? { data: [], error: null }
+          : await adminClient
+            .from("users")
+            .select("id,first_name,last_name,municipal_id,role")
+            .in("id", submitterIds);
+      if (submittersError) {
+        console.error(
+          "login-with-municipal-id: task_report_submitters_lookup_failed",
+          submittersError.code,
+        );
+        return unavailable("task_report_submitters_lookup_failed");
+      }
+
+      const submittersById = new Map<string, Record<string, unknown>>();
+      for (const submitter of submitters ?? []) {
+        if (!["crew_leader", "inspector"].includes(
+          supportedRole(submitter.role) ?? "",
+        )) continue;
+        submittersById.set(String(submitter.id), {
+          id: submitter.id,
+          first_name: submitter.first_name,
+          last_name: submitter.last_name,
+          municipal_id: submitter.municipal_id,
+          role: submitter.role,
+        });
+      }
+      return jsonResponse(200, {
+        reports: reports.flatMap((report) => {
+          const submitter = submittersById.get(String(report.submitted_by));
+          return submitter ? [{ ...report, submitter }] : [];
+        }),
+      });
+    }
+
+    if (body.action === "supervisor_review_task_report") {
+      const reportId = typeof body.report_id === "string"
+        ? body.report_id.trim()
+        : "";
+      const decision = body.decision;
+      const rejectionReason = body.rejection_reason;
+      if (
+        !isUuid(reportId) ||
+        (decision !== "accepted" && decision !== "rejected") ||
+        (rejectionReason != null && typeof rejectionReason !== "string") ||
+        (typeof rejectionReason === "string" &&
+          rejectionReason.trim().length > 500) ||
+        (decision === "rejected" &&
+          (typeof rejectionReason !== "string" ||
+            rejectionReason.trim().length === 0))
+      ) {
+        return jsonResponse(400, { error: "Report decision details are invalid." });
+      }
+
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const department = typeof body.department === "string"
+        ? body.department.trim()
+        : "";
+      const taskType = typeof body.task_type === "string"
+        ? body.task_type.trim()
+        : "";
+      const address = typeof body.address === "string"
+        ? body.address.trim()
+        : "";
+      const description = body.description == null
+        ? null
+        : typeof body.description === "string"
+        ? body.description.trim() || null
+        : undefined;
+      const instructions = body.instructions == null
+        ? null
+        : typeof body.instructions === "string"
+        ? body.instructions.trim() || null
+        : undefined;
+      const priority = typeof body.priority === "string"
+        ? body.priority.trim().toLowerCase()
+        : "";
+      const startDate = typeof body.start_date === "string"
+        ? body.start_date.trim()
+        : null;
+      const dueDate = typeof body.due_date === "string"
+        ? body.due_date.trim()
+        : null;
+
+      if (
+        decision === "accepted" &&
+        (!title ||
+          title.length > 200 ||
+          !department ||
+          department.length > 150 ||
+          !taskType ||
+          taskType.length > 150 ||
+          !address ||
+          address.length > 500 ||
+          description === undefined ||
+          (description?.length ?? 0) > 5000 ||
+          instructions === undefined ||
+          (instructions?.length ?? 0) > 5000 ||
+          !["low", "medium", "high", "urgent"].includes(priority) ||
+          !startDate ||
+          !dueDate ||
+          !isIsoDate(startDate) ||
+          !isIsoDate(dueDate) ||
+          dueDate < startDate)
+      ) {
+        return jsonResponse(400, {
+          error: "Complete the required task details and valid dates.",
+        });
+      }
+
+      const { data, error } = await adminClient.rpc(
+        "supervisor_review_task_report",
+        {
+          p_report_id: reportId,
+          p_supervisor_id: supervisorAuth.profileId,
+          p_decision: decision,
+          p_rejection_reason: typeof rejectionReason === "string"
+            ? rejectionReason.trim()
+            : null,
+          p_title: decision === "accepted" ? title : null,
+          p_department: decision === "accepted" ? department : null,
+          p_task_type: decision === "accepted" ? taskType : null,
+          p_address: decision === "accepted" ? address : null,
+          p_description: decision === "accepted" ? description : null,
+          p_priority: decision === "accepted" ? priority : null,
+          p_start_date: decision === "accepted" ? startDate : null,
+          p_due_date: decision === "accepted" ? dueDate : null,
+          p_instructions: decision === "accepted" ? instructions : null,
+        },
+      );
+      if (error) {
+        console.error(
+          "login-with-municipal-id: supervisor_task_report_review_failed",
+          error.code,
+        );
+        if (
+          error.code === "P0001" ||
+          error.code === "22023" ||
+          error.code === "23505"
+        ) {
+          return jsonResponse(409, { error: error.message });
+        }
+        return unavailable("supervisor_task_report_review_failed");
+      }
+      if (
+        typeof data !== "object" ||
+        data === null ||
+        !("report" in data) ||
+        !("task" in data)
+      ) {
+        console.error(
+          "login-with-municipal-id: supervisor_task_report_review_invalid_result",
+        );
+        return unavailable("supervisor_task_report_review_invalid_result");
+      }
+      return jsonResponse(200, { report: data.report, task: data.task });
     }
 
     if (body.action === "supervisor_review_leave_request") {
@@ -366,11 +665,12 @@ Deno.serve(async (request: Request) => {
       const priority = typeof body.priority === "string"
         ? body.priority.trim().toLowerCase()
         : "";
-      const dueDate = body.due_date == null
-        ? null
-        : typeof body.due_date === "string"
+      const startDate = typeof body.start_date === "string"
+        ? body.start_date.trim()
+        : null;
+      const dueDate = typeof body.due_date === "string"
         ? body.due_date.trim()
-        : undefined;
+        : null;
 
       if (
         !title ||
@@ -386,11 +686,14 @@ Deno.serve(async (request: Request) => {
         instructions === undefined ||
         (instructions?.length ?? 0) > 5000 ||
         !["low", "medium", "high", "urgent"].includes(priority) ||
-        dueDate === undefined ||
-        (dueDate !== null && !isIsoDate(dueDate))
+        !startDate ||
+        !isIsoDate(startDate) ||
+        !dueDate ||
+        !isIsoDate(dueDate) ||
+        dueDate < startDate
       ) {
         return jsonResponse(400, {
-          error: "Complete the required task details with valid values.",
+          error: "Complete the required task details and valid dates.",
         });
       }
 
@@ -405,6 +708,7 @@ Deno.serve(async (request: Request) => {
           p_address: address,
           p_description: description,
           p_priority: priority,
+          p_start_date: startDate,
           p_due_date: dueDate,
           p_instructions: instructions,
         },
@@ -604,7 +908,7 @@ Deno.serve(async (request: Request) => {
 
     const { data: profile, error: profileError } = await adminClient
       .from("users")
-      .select("id,first_name,last_name,role")
+      .select("id,first_name,last_name,municipal_id,phone,role")
       .eq("email", authData.user.email)
       .maybeSingle();
 
@@ -639,6 +943,10 @@ Deno.serve(async (request: Request) => {
       last_name: typeof profile.last_name === "string"
         ? profile.last_name
         : "",
+      municipal_id: typeof profile.municipal_id === "string"
+        ? profile.municipal_id
+        : "",
+      phone: typeof profile.phone === "string" ? profile.phone : "",
     });
   }
 

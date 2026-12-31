@@ -105,6 +105,26 @@ own pending requests and cannot update or delete requests; only an active
 supervisor can make a one-time approval or rejection. Employee names, roles,
 and municipal IDs are read from the existing `public.users` profile table.
 
+## Task report review
+
+Crew Leaders and Inspectors can submit task reports with a camera photo.
+Supervisors can reject reports with a required reason or create a task from a
+report. Task creation and the Accepted decision are committed atomically, and
+the database prevents more than one task from being linked to a report.
+
+Before using this feature, apply
+`supabase/migrations/20261231000000_task_report_review.sql` to the linked
+Supabase project and deploy the updated `login-with-municipal-id` Edge Function:
+
+```sh
+supabase db push
+supabase functions deploy login-with-municipal-id
+```
+
+The migration adds `public.task_reports`, report-specific role-scoped RLS,
+protected submission and review functions, a private `task-reports` photo
+bucket, and Realtime publication membership.
+
 A few resources to get you started if this is your first Flutter project:
 
 - [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)

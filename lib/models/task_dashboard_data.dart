@@ -8,12 +8,16 @@ class EmployeeProfile {
     required this.role,
     required this.firstName,
     required this.lastName,
+    this.municipalId,
+    this.phone,
   });
 
   final String userId;
   final UserRole role;
   final String? firstName;
   final String? lastName;
+  final String? municipalId;
+  final String? phone;
 
   String? get displayName {
     final name = [firstName, lastName]
@@ -40,6 +44,7 @@ class TaskRecord {
     this.assetId,
     this.priority,
     this.dueAt,
+    this.startDate,
     this.dueDate,
     this.status,
     this.createdBy,
@@ -75,6 +80,7 @@ class TaskRecord {
   final String? assetId;
   final String? priority;
   final String? dueAt;
+  final String? startDate;
   final String? dueDate;
   final String? status;
   final String? createdBy;
@@ -116,6 +122,7 @@ class TaskRecord {
       assetId: _stringValue(row['asset_id']),
       priority: _stringValue(row['priority']),
       dueAt: _stringValue(row['due_at']),
+      startDate: _stringValue(row['start_date']),
       dueDate: _stringValue(row['due_date']),
       status: _stringValue(row['status']),
       createdBy: _stringValue(row['created_by']),

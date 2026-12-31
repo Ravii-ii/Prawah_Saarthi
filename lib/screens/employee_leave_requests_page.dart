@@ -12,10 +12,14 @@ class EmployeeLeaveRequestsPage extends StatefulWidget {
     super.key,
     required this.profile,
     required this.service,
+    this.active = true,
+    this.embedded = false,
   });
 
   final EmployeeProfile profile;
   final LeaveRequestService service;
+  final bool active;
+  final bool embedded;
 
   @override
   State<EmployeeLeaveRequestsPage> createState() =>
@@ -31,11 +35,19 @@ class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
   String? _loadError;
   bool _isLoading = true;
   bool _isSubmitting = false;
+  bool _hasStartedLoading = false;
+  bool _hasLoadedRequests = false;
 
   @override
   void initState() {
     super.initState();
-    _listenForRequests();
+    if (widget.active) _listenForRequests();
+  }
+
+  @override
+  void didUpdateWidget(covariant EmployeeLeaveRequestsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active) _listenForRequests();
   }
 
   @override
@@ -46,9 +58,10 @@ class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
   }
 
   void _listenForRequests() {
+    _hasStartedLoading = true;
     unawaited(_requestsSubscription?.cancel());
     setState(() {
-      _isLoading = _requests.isEmpty;
+      _isLoading = !_hasLoadedRequests;
       _loadError = null;
     });
     _requestsSubscription = widget.service
@@ -58,6 +71,7 @@ class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
             if (!mounted) return;
             setState(() {
               _requests = requests;
+              _hasLoadedRequests = true;
               _isLoading = false;
               _loadError = null;
             });
@@ -72,6 +86,7 @@ class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
             );
             if (!mounted) return;
             setState(() {
+              _hasLoadedRequests = true;
               _isLoading = false;
               _loadError = 'Unable to load your leave requests.';
             });
@@ -165,129 +180,136 @@ class _EmployeeLeaveRequestsPageState extends State<EmployeeLeaveRequestsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Request Leave')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
+    if (!widget.active && !_hasStartedLoading) return const SizedBox.shrink();
+
+    final content = ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Leave dates',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: const Key('leave-date-picker'),
+                  onPressed: _isSubmitting ? null : _selectDateRange,
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  label: Text(
+                    _dateRange == null
+                        ? 'Choose date or date range'
+                        : 'Change leave dates',
+                  ),
+                ),
+                if (_dateRange case final range?) ...[
+                  const SizedBox(height: 12),
+                  _DateRangeSummary(range: range),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Form(
+              key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Leave dates',
+                    'Reason for Leave',
                     style: Theme.of(context).textTheme.titleMedium
                         ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    key: const Key('leave-date-picker'),
-                    onPressed: _isSubmitting ? null : _selectDateRange,
-                    icon: const Icon(Icons.calendar_month_outlined),
-                    label: Text(
-                      _dateRange == null
-                          ? 'Choose date or date range'
-                          : 'Change leave dates',
+                  TextFormField(
+                    key: const Key('leave-reason'),
+                    controller: _reasonController,
+                    enabled: !_isSubmitting,
+                    maxLines: 4,
+                    maxLength: 500,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      hintText: 'Explain why you need leave',
+                      alignLabelWithHint: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      final reason = value ?? '';
+                      final nonWhitespaceLength = reason
+                          .replaceAll(RegExp(r'\s'), '')
+                          .length;
+                      if (nonWhitespaceLength < 5) {
+                        return 'Enter a reason of at least 5 characters.';
+                      }
+                      if (reason.length > 500) {
+                        return 'The reason must be 500 characters or fewer.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    height: 50,
+                    child: FilledButton.icon(
+                      key: const Key('submit-leave-request'),
+                      onPressed: _isSubmitting || _dateRange == null
+                          ? null
+                          : _submitRequest,
+                      icon: _isSubmitting
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send_outlined),
+                      label: const Text('Submit Leave Request'),
                     ),
                   ),
-                  if (_dateRange case final range?) ...[
-                    const SizedBox(height: 12),
-                    _DateRangeSummary(range: range),
-                  ],
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Reason for Leave',
-                      style: Theme.of(context).textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      key: const Key('leave-reason'),
-                      controller: _reasonController,
-                      enabled: !_isSubmitting,
-                      maxLines: 4,
-                      maxLength: 500,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(
-                        hintText: 'Explain why you need leave',
-                        alignLabelWithHint: true,
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        final reason = value ?? '';
-                        final nonWhitespaceLength = reason
-                            .replaceAll(RegExp(r'\s'), '')
-                            .length;
-                        if (nonWhitespaceLength < 5) {
-                          return 'Enter a reason of at least 5 characters.';
-                        }
-                        if (reason.length > 500) {
-                          return 'The reason must be 500 characters or fewer.';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 4),
-                    SizedBox(
-                      height: 50,
-                      child: FilledButton.icon(
-                        key: const Key('submit-leave-request'),
-                        onPressed: _isSubmitting || _dateRange == null
-                            ? null
-                            : _submitRequest,
-                        icon: _isSubmitting
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.send_outlined),
-                        label: const Text('Submit Leave Request'),
-                      ),
-                    ),
-                  ],
-                ),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          'My Leave Requests',
+          style: Theme.of(context).textTheme.titleLarge
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 10),
+        if (_isLoading)
+          const Padding(
+            padding: EdgeInsets.all(20),
+            child: Center(
+              child: SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            'My Leave Requests',
-            style: Theme.of(context).textTheme.titleLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 10),
-          if (_isLoading)
-            const Padding(
-              padding: EdgeInsets.all(28),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_loadError != null)
-            _LeaveLoadError(message: _loadError!, onRetry: _listenForRequests)
-          else if (_requests.isEmpty)
-            const _LeaveEmptyState(
-              message: 'Your submitted leave requests will appear here.',
-            )
-          else
-            for (final request in _requests)
-              _EmployeeLeaveRequestCard(request: request),
-        ],
-      ),
+          )
+        else if (_loadError != null)
+          _LeaveLoadError(message: _loadError!, onRetry: _listenForRequests)
+        else if (_requests.isEmpty)
+          const _LeaveEmptyState(
+            message: 'Your submitted leave requests will appear here.',
+          )
+        else
+          for (final request in _requests)
+            _EmployeeLeaveRequestCard(request: request),
+      ],
+    );
+    if (widget.embedded) return content;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Request Leave')),
+      body: content,
     );
   }
 }

@@ -1,19 +1,28 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
+import '../models/app_notification.dart';
 import '../models/task_dashboard_data.dart';
 import '../models/supervisor_dashboard_data.dart';
 import '../models/user_role.dart';
 import '../services/authentication_service.dart';
 import '../services/leave_request_service.dart';
+import '../services/notification_service.dart';
 import '../services/supervisor_dashboard_service.dart';
 import '../services/task_dashboard_service.dart';
+import '../services/task_report_service.dart';
 import 'login_page.dart';
 import 'employee_leave_requests_page.dart';
+import 'notifications_page.dart';
 import 'supervisor_dashboard_page.dart';
+import 'task_reports_page.dart';
 import 'task_details_page.dart';
 import '../widgets/prawah_navigation.dart';
+import '../widgets/profile_screen.dart';
+import '../widgets/task_date_picker.dart';
+import '../widgets/welcome_role_badge.dart';
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
@@ -22,12 +31,16 @@ class DashboardPage extends StatefulWidget {
     this.taskDashboardService,
     this.supervisorDashboardService,
     this.leaveRequestService,
+    this.notificationService,
+    this.taskReportService,
   });
 
   final AuthenticationService authenticationService;
   final TaskDashboardService? taskDashboardService;
   final SupervisorDashboardService? supervisorDashboardService;
   final LeaveRequestService? leaveRequestService;
+  final NotificationService? notificationService;
+  final TaskReportService? taskReportService;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -36,6 +49,7 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late final StreamSubscription<void> _signedOutSubscription;
+  StreamSubscription<List<AppNotification>>? _notificationsSubscription;
   bool _isSigningOut = false;
   bool _returningToLogin = false;
   int _selectedTab = 0;
@@ -51,6 +65,10 @@ class _DashboardPageState extends State<DashboardPage> {
   EmployeeProfile? _employeeProfile;
   EmployeeDashboardData? _dashboardData;
   SupervisorDashboardSnapshot? _supervisorDashboard;
+  List<AppNotification> _notifications = const [];
+
+  int get _unreadNotificationCount =>
+      _notifications.where((notification) => !notification.isRead).length;
 
   UserRole? get _role => _employeeProfile?.role;
 
@@ -88,6 +106,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void dispose() {
     unawaited(_signedOutSubscription.cancel());
+    unawaited(_notificationsSubscription?.cancel());
     super.dispose();
   }
 
@@ -122,6 +141,9 @@ class _DashboardPageState extends State<DashboardPage> {
         _employeeProfile = profile;
         _isProfileLoading = false;
       });
+      if (profile.role != UserRole.supervisor) {
+        _watchNotifications(profile);
+      }
     } on Exception catch (error, stackTrace) {
       _handleProfileLoadFailure(error, stackTrace, requestVersion);
       return;
@@ -276,6 +298,26 @@ class _DashboardPageState extends State<DashboardPage> {
           crewLeaderContact: employeeTask?.crewLeaderContact,
           crewLeaderName: employeeTask?.crewLeaderName,
           inspectorId: employeeTask?.inspectorId,
+          email: widget.authenticationService.userEmail,
+          isSigningOut: _isSigningOut,
+          onSignOut: _signOut,
+          menuAccentColor: profile == null
+              ? const Color(0xFF087D68)
+              : _roleAccent(profile.role),
+          navigationItems: [
+            PrawahDrawerItem(
+              label: 'Map',
+              icon: Icons.map_outlined,
+              onTap: _openMapPage,
+            ),
+            if (profile?.role == UserRole.crewLeader ||
+                profile?.role == UserRole.inspector)
+              PrawahDrawerItem(
+                label: 'Request Leave',
+                icon: Icons.event_available_outlined,
+                onTap: _openLeaveRequests,
+              ),
+          ],
         ),
       ),
     );
@@ -337,23 +379,123 @@ class _DashboardPageState extends State<DashboardPage> {
           taskDashboardService: widget.taskDashboardService,
           supervisorDashboardService: widget.supervisorDashboardService,
           leaveRequestService: widget.leaveRequestService,
+          notificationService: widget.notificationService,
+          taskReportService: widget.taskReportService,
         ),
       ),
       (_) => false,
     );
   }
 
-  void _openNotifications() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const _BackendUnavailablePage(
-          title: 'Notifications',
-          description:
-              'A notifications data source is not configured in this project. '
-              'No sample notifications are shown.',
+  void _watchNotifications(EmployeeProfile profile) {
+    final service = widget.notificationService;
+    if (service == null) return;
+    unawaited(_notificationsSubscription?.cancel());
+    _notificationsSubscription = service
+        .watchNotifications(profile.userId)
+        .listen(
+          (notifications) {
+            void updateNotifications() {
+              if (!mounted) return;
+              setState(() => _notifications = notifications);
+            }
+
+            if (WidgetsBinding.instance.schedulerPhase ==
+                SchedulerPhase.persistentCallbacks) {
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => updateNotifications(),
+              );
+            } else {
+              updateNotifications();
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            FlutterError.reportError(
+              FlutterErrorDetails(
+                exception: error,
+                stack: stackTrace,
+                library: 'notification badge',
+              ),
+            );
+          },
+        );
+  }
+
+  Future<void> _openNotifications() async {
+    final service = widget.notificationService;
+    final profile = _employeeProfile;
+    if (service == null || profile == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Notifications are not configured.')),
+      );
+      return;
+    }
+
+    final notification = await Navigator.of(context).push<AppNotification>(
+      MaterialPageRoute<AppNotification>(
+        builder: (_) => NotificationsPage(
+          recipientId: profile.userId,
+          service: service,
+          accentColor: _roleAccent(profile.role),
         ),
       ),
     );
+    if (notification == null || !mounted) return;
+
+    try {
+      switch (notification.relatedItemType) {
+        case 'task':
+          await _openTaskDetails(notification.relatedItemId);
+        case 'task_report':
+          final reportService = widget.taskReportService;
+          if (reportService == null) {
+            throw FormatException('Task report service is not configured.');
+          }
+          final report = await reportService.loadMyReport(
+            userId: profile.userId,
+            reportId: notification.relatedItemId,
+          );
+          if (!mounted) return;
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  TaskReportDetailsPage(report: report, service: reportService),
+            ),
+          );
+        case 'leave_request':
+          final leaveService = widget.leaveRequestService;
+          if (leaveService == null) {
+            throw FormatException('Leave request service is not configured.');
+          }
+          final request = await leaveService.loadMyRequest(
+            userId: profile.userId,
+            requestId: notification.relatedItemId,
+          );
+          if (!mounted) return;
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  EmployeeLeaveNotificationDetailsPage(request: request),
+            ),
+          );
+        default:
+          throw FormatException(
+            'Unsupported notification item: ${notification.relatedItemType}.',
+          );
+      }
+    } on Exception catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'open notification item',
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to open this notification.')),
+      );
+    }
   }
 
   void _openLeaveRequests() {
@@ -373,25 +515,48 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  void _openMapPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Map')),
+          body: const _BackendUnavailablePage(
+            title: 'Map',
+            description:
+                'No authorized task-location data source is configured. '
+                'Locations are not available in this app yet.',
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final role = _role;
+    final isFieldWorker = role == UserRole.fieldWorker;
+    final hasReportsTab =
+        role == UserRole.crewLeader || role == UserRole.inspector;
 
     if (_isProfileLoading && _employeeProfile == null) {
       return Scaffold(
         key: _scaffoldKey,
         appBar: PrawahAppBar(
           onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+          onNotificationsPressed: _openNotifications,
+          unreadNotificationCount: _unreadNotificationCount,
+          floating: true,
         ),
         endDrawer: PrawahNavigationDrawer(
-          items: [
-            PrawahDrawerItem(
-              label: _isSigningOut ? 'Signing out...' : 'Sign out',
-              icon: Icons.logout,
-              onTap: _isSigningOut ? () {} : _signOut,
-            ),
-          ],
+          items: const [],
+          displayName: widget.authenticationService.userDisplayName,
+          email: widget.authenticationService.userEmail,
+          roleName: UserRole.fromTrustedClaim(
+            widget.authenticationService.roleClaim,
+          )?.label,
+          isSigningOut: _isSigningOut,
+          onSignOut: _signOut,
         ),
         body: const Center(
           child: Column(
@@ -418,6 +583,8 @@ class _DashboardPageState extends State<DashboardPage> {
         onSignOut: _signOut,
         service: widget.supervisorDashboardService,
         leaveRequestService: widget.leaveRequestService,
+        taskReportService: widget.taskReportService,
+        email: widget.authenticationService.userEmail,
       );
     }
 
@@ -425,51 +592,31 @@ class _DashboardPageState extends State<DashboardPage> {
       key: _scaffoldKey,
       appBar: PrawahAppBar(
         onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+        onNotificationsPressed: _openNotifications,
+        unreadNotificationCount: _unreadNotificationCount,
+        floating: true,
       ),
       endDrawer: PrawahNavigationDrawer(
+        displayName:
+            _employeeProfile?.displayName ??
+            widget.authenticationService.userDisplayName,
+        email: widget.authenticationService.userEmail,
+        roleName: role?.label,
+        accentColor: role == null ? const Color(0xFF087D68) : _roleAccent(role),
+        isSigningOut: _isSigningOut,
+        onSignOut: _signOut,
         items: [
-          PrawahDrawerItem(
-            label: 'Dashboard',
-            icon: Icons.space_dashboard_outlined,
-            selected: _selectedTab == 0,
-            onTap: () => setState(() => _selectedTab = 0),
-          ),
-          PrawahDrawerItem(
-            label: 'Tasks',
-            icon: Icons.assignment_outlined,
-            selected: _selectedTab == 1,
-            onTap: () => setState(() => _selectedTab = 1),
-          ),
           PrawahDrawerItem(
             label: 'Map',
             icon: Icons.map_outlined,
-            selected: _selectedTab == 2,
-            onTap: () => setState(() => _selectedTab = 2),
+            onTap: _openMapPage,
           ),
-          PrawahDrawerItem(
-            label: 'Profile',
-            icon: Icons.person_outline,
-            selected: _selectedTab == 3,
-            onTap: () => setState(() => _selectedTab = 3),
-          ),
-          if (role == UserRole.fieldWorker ||
-              role == UserRole.crewLeader ||
-              role == UserRole.inspector)
+          if (role == UserRole.crewLeader || role == UserRole.inspector)
             PrawahDrawerItem(
               label: 'Request Leave',
               icon: Icons.event_available_outlined,
               onTap: _openLeaveRequests,
             ),
-          PrawahDrawerItem(
-            label: 'Notifications',
-            icon: Icons.notifications_none,
-            onTap: _openNotifications,
-          ),
-          PrawahDrawerItem(
-            label: _isSigningOut ? 'Signing out...' : 'Sign out',
-            icon: Icons.logout,
-            onTap: _isSigningOut ? () {} : _signOut,
-          ),
         ],
       ),
       body: Column(
@@ -483,69 +630,91 @@ class _DashboardPageState extends State<DashboardPage> {
                 textAlign: TextAlign.center,
               ),
             ),
-          Expanded(child: _buildSelectedTab(role)),
+          Expanded(
+            child: IndexedStack(
+              index: _selectedTab,
+              children: _buildTabs(role),
+            ),
+          ),
         ],
       ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 8,
-              offset: const Offset(0, -2),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            NavigationBar(
-              selectedIndex: _selectedTab,
-              onDestinationSelected: (index) {
-                setState(() {
-                  _selectedTab = index;
-                });
-              },
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.space_dashboard_outlined),
-                  selectedIcon: Icon(Icons.space_dashboard),
-                  label: 'Dashboard',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.assignment_outlined),
-                  selectedIcon: Icon(Icons.assignment),
-                  label: 'Tasks',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.map_outlined),
-                  selectedIcon: Icon(Icons.map),
-                  label: 'Map',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.person_outline),
-                  selectedIcon: Icon(Icons.person),
-                  label: 'Profile',
-                ),
-              ],
-            ),
-            const Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: SizedBox(
-                height: 1,
-                child: ColoredBox(color: Color(0xFFDDE3E1)),
-              ),
-            ),
-          ],
-        ),
+      bottomNavigationBar: PrawahBottomNavigationBar(
+        selectedIndex: _selectedTab,
+        onDestinationSelected: (index) => setState(() => _selectedTab = index),
+        destinations: [
+          const PrawahNavigationDestination(
+            icon: Icons.home_outlined,
+            selectedIcon: Icons.home,
+            label: 'Home',
+          ),
+          const PrawahNavigationDestination(
+            icon: Icons.assignment_outlined,
+            selectedIcon: Icons.assignment,
+            label: 'Tasks',
+          ),
+          PrawahNavigationDestination(
+            icon: isFieldWorker
+                ? Icons.event_available_outlined
+                : hasReportsTab
+                ? Icons.feedback_outlined
+                : Icons.map_outlined,
+            selectedIcon: isFieldWorker
+                ? Icons.event_available
+                : hasReportsTab
+                ? Icons.feedback
+                : Icons.map,
+            label: isFieldWorker
+                ? 'Request Leave'
+                : hasReportsTab
+                ? 'Report'
+                : 'Map',
+          ),
+          const PrawahNavigationDestination(
+            icon: Icons.person_outline,
+            selectedIcon: Icons.person,
+            label: 'Profile',
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildSelectedTab(UserRole? role) {
-    return switch (_selectedTab) {
-      0 => _HomeTab(
+  List<Widget> _buildTabs(UserRole? role) {
+    final isFieldWorker = role == UserRole.fieldWorker;
+    final hasReportsTab =
+        role == UserRole.crewLeader || role == UserRole.inspector;
+    final thirdTab = isFieldWorker
+        ? _employeeProfile != null && widget.leaveRequestService != null
+              ? EmployeeLeaveRequestsPage(
+                  key: const ValueKey<String>('field-worker-leave-tab'),
+                  profile: _employeeProfile!,
+                  service: widget.leaveRequestService!,
+                  active: _selectedTab == 2,
+                  embedded: true,
+                )
+              : const _BackendUnavailablePage(
+                  title: 'Request Leave',
+                  description: 'Leave requests are not configured.',
+                )
+        : hasReportsTab
+        ? _employeeProfile != null && widget.taskReportService != null
+              ? EmployeeTaskReportsTab(
+                  profile: _employeeProfile!,
+                  service: widget.taskReportService!,
+                  active: _selectedTab == 2,
+                )
+              : const _BackendUnavailablePage(
+                  title: 'Report',
+                  description: 'Report submission is not configured.',
+                )
+        : const _BackendUnavailablePage(
+            title: 'Map',
+            description:
+                'No authorized task-location data source is configured. '
+                'Locations are not available in this app yet.',
+          );
+    return [
+      _HomeTab(
         name:
             _employeeProfile?.displayName ??
             widget.authenticationService.userDisplayName,
@@ -558,7 +727,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onOpenTask: _openTaskDetails,
         onOpenOverdueTasks: _openOverdueTasks,
       ),
-      1 => _TasksTab(
+      _TasksTab(
         dashboard: _dashboardData,
         isLoading: _isTasksLoading,
         error: _tasksError ?? _profileError,
@@ -570,19 +739,22 @@ class _DashboardPageState extends State<DashboardPage> {
         onSelectDateRange: _selectTasksDateRange,
         onOpenTask: _openTaskDetails,
       ),
-      2 => const _BackendUnavailablePage(
-        title: 'Map',
-        description:
-            'No authorized task-location data source is configured. '
-            'Locations are not available in this app yet.',
-      ),
-      _ => _ProfileTab(
+      thirdTab,
+      _ProfileTab(
         authenticationService: widget.authenticationService,
-        role: role,
+        profile: _employeeProfile,
+        isSigningOut: _isSigningOut,
+        onSignOut: _signOut,
       ),
-    };
+    ];
   }
 }
+
+Color _roleAccent(UserRole role) => switch (role) {
+  UserRole.supervisor => const Color(0xFF7454A5),
+  UserRole.fieldWorker => const Color(0xFFD57936),
+  UserRole.crewLeader || UserRole.inspector => const Color(0xFF43856F),
+};
 
 class _HomeTab extends StatelessWidget {
   const _HomeTab({
@@ -613,7 +785,7 @@ class _HomeTab extends StatelessWidget {
         ? name!.trim()
         : 'Signed-in user';
     final roleLabel =
-        role?.label ??
+        role?.label.toUpperCase() ??
         (isProfileLoading ? 'Loading your role…' : 'Role unavailable');
     final welcomeCardImage = switch (role) {
       UserRole.fieldWorker => 'assets/images/card_orange.png',
@@ -683,15 +855,8 @@ class _HomeTab extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                             ),
                       ),
-                      const SizedBox(height: 5),
-                      Text(
-                        roleLabel,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              color: Colors.white.withValues(alpha: 0.9),
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
+                      const SizedBox(height: 12),
+                      WelcomeRoleBadge(role: roleLabel),
                     ],
                   ),
                 ),
@@ -821,8 +986,13 @@ class _TodayTasksSection extends StatelessWidget {
     final overdueTaskIds = _findOverdueTasks(assignedTasks)
         .map((entry) => entry.task.taskId)
         .toSet();
+    final todayInIndia = _indiaDateString(DateTime.now().toUtc());
     final tasks = assignedTasks
-        .where((entry) => !overdueTaskIds.contains(entry.task.taskId))
+        .where(
+          (entry) =>
+              !overdueTaskIds.contains(entry.task.taskId) &&
+              entry.task.startDate?.trim() == todayInIndia,
+        )
         .toList();
     final completedCount = tasks
         .where((entry) => _isCompletedTask(entry.task.status))
@@ -1290,87 +1460,6 @@ class _TasksTab extends StatefulWidget {
 }
 
 class _TasksTabState extends State<_TasksTab> {
-  static final _firstStripDate = DateTime(1, 1, 1);
-  static final _lastStripDate = DateTime(9999, 12, 31);
-  static final _stripDayCount =
-      DateTime.utc(9999, 12, 31).difference(DateTime.utc(1, 1, 1)).inDays + 1;
-  static const _stripItemExtent = 66.0;
-
-  bool _isAnimatingToDate = false;
-  late final ScrollController _dateStripController = ScrollController(
-    initialScrollOffset: _dateOffsetFor(
-      widget.rangeStart ?? widget.selectedDate,
-    ),
-  );
-
-  @override
-  void dispose() {
-    _dateStripController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickDateRange() async {
-    final selectedRange = await showDateRangePicker(
-      context: context,
-      initialDateRange: widget.rangeStart == null
-          ? null
-          : DateTimeRange(start: widget.rangeStart!, end: widget.rangeEnd!),
-      firstDate: _firstStripDate,
-      lastDate: _lastStripDate,
-    );
-    if (selectedRange == null || !mounted) return;
-    final start = DateUtils.dateOnly(selectedRange.start);
-    final end = DateUtils.dateOnly(selectedRange.end);
-    if (DateUtils.isSameDay(start, end)) {
-      widget.onSelectDate(start);
-    } else {
-      widget.onSelectDateRange(DateTimeRange(start: start, end: end));
-    }
-    _centerDateStripOn(start);
-  }
-
-  void _selectSingleDate(DateTime date) {
-    final selectedDate = DateUtils.dateOnly(date);
-    widget.onSelectDate(selectedDate);
-    _centerDateStripOn(selectedDate);
-  }
-
-  void _centerDateStripOn(DateTime date) {
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || !_dateStripController.hasClients) return;
-      final targetOffset = _dateOffsetFor(date);
-      if ((_dateStripController.offset - targetOffset).abs() < 0.5) return;
-      _isAnimatingToDate = true;
-      try {
-        await _dateStripController.animateTo(
-          targetOffset,
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeInOut,
-        );
-      } finally {
-        _isAnimatingToDate = false;
-      }
-    });
-  }
-
-  bool _onDateStripScrollEnd(ScrollEndNotification notification) {
-    if (widget.rangeStart != null ||
-        _isAnimatingToDate ||
-        !_dateStripController.hasClients) {
-      return false;
-    }
-    final centeredIndex = (_dateStripController.offset / _stripItemExtent)
-        .round()
-        .clamp(0, _stripDayCount - 1)
-        .toInt();
-    final centeredDate = _dateAtStripIndex(centeredIndex);
-    if (!DateUtils.isSameDay(centeredDate, widget.selectedDate)) {
-      widget.onSelectDate(centeredDate);
-    }
-    _centerDateStripOn(centeredDate);
-    return false;
-  }
-
   @override
   Widget build(BuildContext context) {
     final dashboard = widget.dashboard;
@@ -1408,15 +1497,13 @@ class _TasksTabState extends State<_TasksTab> {
             ),
           ),
           const SizedBox(height: 16),
-          _TaskDatePickerCard(
+          TaskDatePicker(
             selectedDate: widget.selectedDate,
             rangeStart: widget.rangeStart,
             rangeEnd: widget.rangeEnd,
             today: today,
-            controller: _dateStripController,
-            onPickDateRange: _pickDateRange,
-            onSelectDate: _selectSingleDate,
-            onScrollEnd: _onDateStripScrollEnd,
+            onSelectDate: widget.onSelectDate,
+            onSelectDateRange: widget.onSelectDateRange,
           ),
           const SizedBox(height: 12),
           Text(
@@ -1457,249 +1544,17 @@ class _TasksTabState extends State<_TasksTab> {
   }
 }
 
-class _TaskDatePickerCard extends StatelessWidget {
-  const _TaskDatePickerCard({
-    required this.selectedDate,
-    required this.rangeStart,
-    required this.rangeEnd,
-    required this.today,
-    required this.controller,
-    required this.onPickDateRange,
-    required this.onSelectDate,
-    required this.onScrollEnd,
-  });
-
-  final DateTime selectedDate;
-  final DateTime? rangeStart;
-  final DateTime? rangeEnd;
-  final DateTime today;
-  final ScrollController controller;
-  final VoidCallback onPickDateRange;
-  final ValueChanged<DateTime> onSelectDate;
-  final NotificationListenerCallback<ScrollEndNotification> onScrollEnd;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      color: Colors.white,
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Color(0xFFE5ECEC)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const Key('select-task-date'),
-                    onPressed: onPickDateRange,
-                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                    label: Text(
-                      rangeStart == null
-                          ? 'Select Date · ${_formatLongCalendarDate(selectedDate)}'
-                          : _formatCalendarDateRange(rangeStart!, rangeEnd!),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF173B4A),
-                      alignment: Alignment.centerLeft,
-                      side: const BorderSide(color: Color(0xFFE5ECEC)),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                TextButton(
-                  key: const Key('select-task-today'),
-                  onPressed: () => onSelectDate(today),
-                  child: const Text('Today'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final sidePadding =
-                    (constraints.maxWidth - _TasksTabState._stripItemExtent) /
-                    2;
-                return NotificationListener<ScrollEndNotification>(
-                  onNotification: onScrollEnd,
-                  child: SizedBox(
-                    height: _TasksTabState._stripItemExtent,
-                    child: ListView.builder(
-                      key: const PageStorageKey<String>('task-date-strip'),
-                      controller: controller,
-                      scrollDirection: Axis.horizontal,
-                      itemExtent: _TasksTabState._stripItemExtent,
-                      padding: EdgeInsets.symmetric(horizontal: sidePadding),
-                      itemCount: _TasksTabState._stripDayCount,
-                      itemBuilder: (context, index) {
-                        final date = _dateAtStripIndex(index);
-                        return Center(
-                          child: _TaskDateChip(
-                            date: date,
-                            isToday: DateUtils.isSameDay(date, today),
-                            isSelected:
-                                rangeStart == null &&
-                                DateUtils.isSameDay(date, selectedDate),
-                            isRangeStart:
-                                rangeStart != null &&
-                                DateUtils.isSameDay(date, rangeStart),
-                            isRangeEnd:
-                                rangeEnd != null &&
-                                DateUtils.isSameDay(date, rangeEnd),
-                            isInRange:
-                                rangeStart != null &&
-                                date.isAfter(rangeStart!) &&
-                                date.isBefore(rangeEnd!),
-                            onTap: () => onSelectDate(date),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TaskDateChip extends StatelessWidget {
-  const _TaskDateChip({
-    required this.date,
-    required this.isToday,
-    required this.isSelected,
-    required this.isRangeStart,
-    required this.isRangeEnd,
-    required this.isInRange,
-    required this.onTap,
-  });
-
-  final DateTime date;
-  final bool isToday;
-  final bool isSelected;
-  final bool isRangeStart;
-  final bool isRangeEnd;
-  final bool isInRange;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isHighlighted = isSelected || isRangeStart || isRangeEnd;
-    final color = isHighlighted ? Colors.white : const Color(0xFF465B65);
-    final backgroundColor = isHighlighted
-        ? const Color(0xFF087D68)
-        : isInRange
-        ? const Color(0xFFDDF2E5)
-        : Colors.transparent;
-    return Material(
-      color: backgroundColor,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        key: Key('task-date-${date.year}-${date.month}-${date.day}'),
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: 58,
-          height: 58,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: isHighlighted || isInRange
-                  ? Colors.transparent
-                  : const Color(0xFFE5ECEC),
-            ),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                isToday ? 'Today' : _weekdayAbbreviation(date.weekday),
-                maxLines: 1,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${date.day}',
-                style: TextStyle(
-                  color: color,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-DateTime _dateAtStripIndex(int index) {
-  final utcDate = DateTime.utc(1, 1, 1).add(Duration(days: index));
-  return DateTime(utcDate.year, utcDate.month, utcDate.day);
-}
-
-double _dateOffsetFor(DateTime date) {
-  final dateIndex = DateTime.utc(
-    date.year,
-    date.month,
-    date.day,
-  ).difference(DateTime.utc(1, 1, 1)).inDays;
-  return dateIndex * _TasksTabState._stripItemExtent;
-}
-
 DateTime? _taskDueCalendarDate(TaskRecord task) {
   final deadline = _parseTaskDeadline(task);
   return deadline == null ? null : DateUtils.dateOnly(deadline.toLocal());
 }
 
-String _weekdayAbbreviation(int weekday) =>
-    const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][weekday - 1];
-
-String _formatLongCalendarDate(DateTime date) =>
-    '${_weekdayAbbreviation(date.weekday)}, ${date.day} '
-    '${_monthAbbreviation(date.month)} ${date.year}';
-
-String _formatCalendarDateRange(DateTime start, DateTime end) {
-  final startDate = DateUtils.dateOnly(start);
-  final endDate = DateUtils.dateOnly(end);
-  final startLabel =
-      '${startDate.day} ${_monthAbbreviation(startDate.month)}'
-      '${startDate.year == endDate.year ? '' : ' ${startDate.year}'}';
-  return '$startLabel – ${endDate.day} ${_monthAbbreviation(endDate.month)} '
-      '${endDate.year}';
+String _indiaDateString(DateTime utcInstant) {
+  final indiaDate = utcInstant.add(const Duration(hours: 5, minutes: 30));
+  return '${indiaDate.year.toString().padLeft(4, '0')}-'
+      '${indiaDate.month.toString().padLeft(2, '0')}-'
+      '${indiaDate.day.toString().padLeft(2, '0')}';
 }
-
-String _monthAbbreviation(int month) => const [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-][month - 1];
 
 String _formatTaskDate(String? value) {
   final date = DateTime.tryParse(value ?? '');
@@ -1805,83 +1660,28 @@ String _formatEmployeeTaskStatus(String? status, {required UserRole role}) {
 }
 
 class _ProfileTab extends StatelessWidget {
-  const _ProfileTab({required this.authenticationService, required this.role});
-
-  final AuthenticationService authenticationService;
-  final UserRole? role;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Text(
-          'Profile',
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-            color: const Color(0xFF173B4A),
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 16),
-        _ProfileValue(
-          label: 'Name',
-          value: authenticationService.userDisplayName,
-        ),
-        _ProfileValue(label: 'User ID', value: authenticationService.userId),
-        _ProfileValue(label: 'Email', value: authenticationService.userEmail),
-        _ProfileValue(label: 'Role', value: role?.label),
-        const _ProfileValue(
-          label: 'Department',
-          value: null,
-          unavailableHint: 'Not provided by the current backend integration',
-        ),
-        const _ProfileValue(
-          label: 'Assigned jurisdiction',
-          value: null,
-          unavailableHint: 'Not provided by the current backend integration',
-        ),
-        const _ProfileValue(
-          label: 'Permissions',
-          value: null,
-          unavailableHint: 'No permissions endpoint or claim is configured',
-        ),
-      ],
-    );
-  }
-}
-
-class _ProfileValue extends StatelessWidget {
-  const _ProfileValue({
-    required this.label,
-    required this.value,
-    this.unavailableHint,
+  const _ProfileTab({
+    required this.authenticationService,
+    required this.profile,
+    required this.isSigningOut,
+    required this.onSignOut,
   });
 
-  final String label;
-  final String? value;
-  final String? unavailableHint;
+  final AuthenticationService authenticationService;
+  final EmployeeProfile? profile;
+  final bool isSigningOut;
+  final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      color: Colors.white,
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xFFE5ECEC)),
-      ),
-      child: ListTile(
-        title: Text(label),
-        subtitle: Text(
-          value ?? unavailableHint ?? 'Not available',
-          style: TextStyle(
-            color: value == null
-                ? const Color(0xFF65737E)
-                : const Color(0xFF173B4A),
-          ),
-        ),
-      ),
+    return ProfileScreen(
+      name: profile?.displayName ?? authenticationService.userDisplayName,
+      role: profile?.role,
+      municipalId: profile?.municipalId,
+      email: authenticationService.userEmail,
+      phone: profile?.phone,
+      isSigningOut: isSigningOut,
+      onSignOut: onSignOut,
     );
   }
 }

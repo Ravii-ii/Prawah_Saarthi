@@ -67,6 +67,7 @@ flutter:
     - assets/images/card_blue.png
     - assets/images/card_green.png
     - assets/images/card_orange.png
+    - assets/images/card_purple.png
 
   fonts:
     - family: PT Serif

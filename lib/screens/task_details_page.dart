@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import '../models/task_dashboard_data.dart';
 import '../models/user_role.dart';
 import '../services/task_dashboard_service.dart';
+import '../widgets/photo_capture_page.dart';
 import '../widgets/prawah_navigation.dart';
 
 class TaskDetailsPage extends StatefulWidget {
@@ -25,6 +26,11 @@ class TaskDetailsPage extends StatefulWidget {
     this.crewLeaderName,
     this.inspectorId,
     this.onBackPressed,
+    this.email,
+    this.isSigningOut = false,
+    this.onSignOut,
+    this.navigationItems = const [],
+    this.menuAccentColor = const Color(0xFF087D68),
   });
 
   final String taskId;
@@ -36,6 +42,11 @@ class TaskDetailsPage extends StatefulWidget {
   final String? crewLeaderName;
   final String? inspectorId;
   final VoidCallback? onBackPressed;
+  final String? email;
+  final bool isSigningOut;
+  final Future<void> Function()? onSignOut;
+  final List<PrawahDrawerItem> navigationItems;
+  final Color menuAccentColor;
 
   @override
   State<TaskDetailsPage> createState() => _TaskDetailsPageState();
@@ -337,7 +348,10 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     final capture = await Navigator.of(context)
         .push<({Uint8List bytes, DateTime capturedAt})>(
           MaterialPageRoute<({Uint8List bytes, DateTime capturedAt})>(
-            builder: (_) => _TaskCameraCapturePage(camera: camera),
+            builder: (_) => PhotoCapturePage(
+              camera: camera,
+              title: 'Capture task evidence',
+            ),
           ),
         );
     if (capture == null) return;
@@ -638,13 +652,13 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
         onBackPressed: _goToHome,
       ),
       endDrawer: PrawahNavigationDrawer(
-        items: [
-          PrawahDrawerItem(
-            label: 'Home',
-            icon: Icons.space_dashboard_outlined,
-            onTap: _goToHome,
-          ),
-        ],
+        displayName: widget.employeeProfile?.displayName,
+        email: widget.email,
+        roleName: widget.employeeProfile?.role.label,
+        accentColor: widget.menuAccentColor,
+        isSigningOut: widget.isSigningOut,
+        onSignOut: widget.onSignOut,
+        items: widget.navigationItems,
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -1007,212 +1021,6 @@ class _EvidenceDraft {
       capturedAt: capturedAt,
       capturedAddress: capturedAddress,
       isResolvingAddress: isResolvingAddress,
-    );
-  }
-}
-
-class _TaskCameraCapturePage extends StatefulWidget {
-  const _TaskCameraCapturePage({required this.camera});
-
-  final CameraDescription camera;
-
-  @override
-  State<_TaskCameraCapturePage> createState() => _TaskCameraCapturePageState();
-}
-
-class _TaskCameraCapturePageState extends State<_TaskCameraCapturePage>
-    with WidgetsBindingObserver {
-  CameraController? _controller;
-  String? _errorMessage;
-  bool _isInitializing = true;
-  bool _isCapturing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_initializeCamera());
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    unawaited(_controller?.dispose());
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      final controller = _controller;
-      _controller = null;
-      if (controller != null) unawaited(controller.dispose());
-    } else if (state == AppLifecycleState.resumed &&
-        _controller == null &&
-        !_isInitializing) {
-      unawaited(_initializeCamera());
-    }
-  }
-
-  Future<void> _initializeCamera() async {
-    if (mounted) {
-      setState(() {
-        _isInitializing = true;
-        _errorMessage = null;
-      });
-    }
-
-    final controller = CameraController(
-      widget.camera,
-      ResolutionPreset.high,
-      enableAudio: false,
-    );
-    try {
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      final previousController = _controller;
-      setState(() {
-        _controller = controller;
-        _isInitializing = false;
-      });
-      await previousController?.dispose();
-    } on CameraException catch (error) {
-      await controller.dispose();
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = error.description ?? error.code;
-        _isInitializing = false;
-      });
-    }
-  }
-
-  Future<void> _capture() async {
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized || _isCapturing) {
-      return;
-    }
-    setState(() => _isCapturing = true);
-    try {
-      final image = await controller.takePicture();
-      final bytes = await image.readAsBytes();
-      if (!mounted) return;
-      Navigator.of(context)
-          .pop((bytes: bytes, capturedAt: DateTime.now().toUtc()));
-    } on CameraException catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Unable to capture image: ${error.description ?? error.code}',
-          ),
-        ),
-      );
-      setState(() => _isCapturing = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = _controller;
-    final previewSize = controller?.value.previewSize;
-    final isPortrait =
-        MediaQuery.orientationOf(context) == Orientation.portrait;
-    final previewWidth = previewSize == null
-        ? 1.0
-        : isPortrait
-        ? previewSize.height
-        : previewSize.width;
-    final previewHeight = previewSize == null
-        ? 1.0
-        : isPortrait
-        ? previewSize.width
-        : previewSize.height;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: const Text('Capture task evidence'),
-      ),
-      body: _isInitializing
-          ? const Center(child: CircularProgressIndicator(color: Colors.white))
-          : _errorMessage != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _errorMessage!,
-                      style: const TextStyle(color: Colors.white),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: _initializeCamera,
-                      child: const Text('Try again'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : controller == null
-          ? const Center(
-              child: Text(
-                'Camera is unavailable.',
-                style: TextStyle(color: Colors.white),
-              ),
-            )
-          : Stack(
-              fit: StackFit.expand,
-              children: [
-                Positioned.fill(
-                  child: ClipRect(
-                    child: FittedBox(
-                      fit: BoxFit.cover,
-                      child: SizedBox(
-                        width: previewWidth,
-                        height: previewHeight,
-                        child: CameraPreview(controller),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 20,
-                  child: SafeArea(
-                    top: false,
-                    child: Center(
-                      child: IconButton.filled(
-                        tooltip: 'Take photo',
-                        onPressed: _isCapturing ? null : _capture,
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: Colors.black,
-                          fixedSize: const Size(68, 68),
-                        ),
-                        icon: _isCapturing
-                            ? const SizedBox(
-                                width: 26,
-                                height: 26,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.camera_alt, size: 32),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
     );
   }
 }

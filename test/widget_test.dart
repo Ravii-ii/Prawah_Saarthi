@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
@@ -8,17 +9,25 @@ import 'package:internet_connection_checker_plus/internet_connection_checker_plu
 import 'package:prawah_sarthi/models/task_dashboard_data.dart';
 import 'package:prawah_sarthi/models/supervisor_dashboard_data.dart';
 import 'package:prawah_sarthi/models/leave_request.dart';
+import 'package:prawah_sarthi/models/app_notification.dart';
+import 'package:prawah_sarthi/models/task_report.dart';
 import 'package:prawah_sarthi/screens/employee_leave_requests_page.dart';
 import 'package:prawah_sarthi/screens/supervisor_leave_requests_page.dart';
 import 'package:prawah_sarthi/screens/dashboard_page.dart';
 import 'package:prawah_sarthi/screens/supervisor_dashboard_page.dart';
 import 'package:prawah_sarthi/screens/task_details_page.dart';
 import 'package:prawah_sarthi/screens/login_page.dart';
+import 'package:prawah_sarthi/screens/task_reports_page.dart';
+import 'package:prawah_sarthi/screens/notifications_page.dart';
+import 'package:prawah_sarthi/widgets/profile_screen.dart';
+import 'package:prawah_sarthi/widgets/prawah_navigation.dart';
 import 'package:prawah_sarthi/services/authentication_service.dart';
 import 'package:prawah_sarthi/models/user_role.dart';
 import 'package:prawah_sarthi/services/task_dashboard_service.dart';
 import 'package:prawah_sarthi/services/supervisor_dashboard_service.dart';
 import 'package:prawah_sarthi/services/leave_request_service.dart';
+import 'package:prawah_sarthi/services/task_report_service.dart';
+import 'package:prawah_sarthi/services/notification_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthApiException;
 
 void main() {
@@ -63,6 +72,17 @@ void main() {
           'assets/images/login_background.png',
         ),
       );
+      expect(
+        tester.widget<Image>(find.byKey(const Key('login-background'))).fit,
+        BoxFit.cover,
+      );
+      expect(
+        tester.getCenter(find.byKey(const Key('login-logo-frame'))).dy,
+        closeTo(
+          tester.view.physicalSize.width / tester.view.devicePixelRatio * 0.42,
+          1,
+        ),
+      );
       final statusBarStyle = tester
           .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
             find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
@@ -70,6 +90,16 @@ void main() {
           .value;
       expect(statusBarStyle.statusBarIconBrightness, Brightness.light);
       expect(statusBarStyle.statusBarColor, Colors.transparent);
+      expect(statusBarStyle.systemNavigationBarColor, Colors.transparent);
+      expect(
+        statusBarStyle.systemNavigationBarIconBrightness,
+        Brightness.light,
+      );
+      expect(
+        statusBarStyle.systemNavigationBarDividerColor,
+        Colors.transparent,
+      );
+      expect(statusBarStyle.systemNavigationBarContrastEnforced, isFalse);
       expect(_passwordField(tester).obscureText, isTrue);
 
       await tester.ensureVisible(find.byKey(const Key('login-button')));
@@ -90,6 +120,26 @@ void main() {
       await internetConnection.dispose();
     },
   );
+
+  testWidgets('login background stays full screen when keyboard opens', (
+    tester,
+  ) async {
+    final internetConnection = _testInternetConnection();
+    await tester.pumpWidget(
+      MaterialApp(home: LoginPage(internetConnection: internetConnection)),
+    );
+
+    final background = find.byKey(const Key('login-background'));
+    final initialSize = tester.getSize(background);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.pump();
+
+    expect(tester.getSize(background), initialSize);
+
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await internetConnection.dispose();
+  });
 
   testWidgets('invalid credentials keep the user on the login screen', (
     tester,
@@ -161,7 +211,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sign out'));
+    await tester.tap(find.text('Sign Out'));
     await tester.pumpAndSettle();
     expect(find.byType(LoginPage), findsOneWidget);
 
@@ -208,7 +258,7 @@ void main() {
     );
     final pendingTasks = Completer<List<EmployeeTask>>();
     final taskService = _FakeTaskDashboardService(
-      const EmployeeDashboardData(
+      EmployeeDashboardData(
         role: UserRole.fieldWorker,
         firstName: 'Asha',
         lastName: 'Sharma',
@@ -223,6 +273,7 @@ void main() {
               address: '12 Main Road',
               priority: 'High',
               dueAt: '2026-12-28T09:00:00Z',
+              startDate: _indiaTodayString(),
               dueDate: '2026-12-29',
               status: 'Blocked',
               assignedCrewLeaderId: 'leader-1',
@@ -263,13 +314,13 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Field Worker'), findsOneWidget);
+    expect(find.text('FIELD WORKER'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     pendingTasks.complete(taskService.dashboard.tasks);
     await tester.pumpAndSettle();
 
-    expect(find.text('Field Worker'), findsOneWidget);
+    expect(find.text('FIELD WORKER'), findsOneWidget);
     expect(find.text('Role: Field Worker'), findsNothing);
     expect(find.text('Online'), findsNothing);
     expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
@@ -277,6 +328,7 @@ void main() {
     _expectWelcomeCardAsset(tester, 'assets/images/card_orange.png');
     expect(find.text('Work Summary'), findsNothing);
     expect(find.text("Today's Tasks"), findsOneWidget);
+    _expectWelcomeRoleBadge(tester, 'FIELD WORKER');
     expect(find.text('1 overdue task'), findsNothing);
     expect(find.textContaining('Clear blocked drain, due'), findsNothing);
     expect(find.text('0 of 1 completed'), findsOneWidget);
@@ -370,6 +422,7 @@ void main() {
       task: TaskRecord(
         taskId: id,
         title: id,
+        startDate: _indiaTodayString(),
         dueAt: dueAt.toIso8601String(),
         status: status,
         priority: priority,
@@ -493,6 +546,72 @@ void main() {
     await authenticationService.dispose();
   });
 
+  testWidgets('Today tasks match the India start date for employee roles', (
+    tester,
+  ) async {
+    final today = DateTime.now().toUtc().add(
+      const Duration(hours: 5, minutes: 30),
+    );
+    final todayDate = DateTime.utc(today.year, today.month, today.day);
+    final taskDueDate = _dateString(todayDate.add(const Duration(days: 30)));
+
+    for (final role in [
+      UserRole.fieldWorker,
+      UserRole.crewLeader,
+      UserRole.inspector,
+    ]) {
+      final authenticationService = _FakeAuthenticationService(
+        roleClaim: role.assignmentRole,
+      );
+      final taskService = _FakeTaskDashboardService(
+        EmployeeDashboardData(
+          role: role,
+          firstName: 'Asha',
+          lastName: 'Sharma',
+          tasks: [
+            for (final entry in [
+              ('Starts today', todayDate),
+              (
+                'Started yesterday',
+                todayDate.subtract(const Duration(days: 1)),
+              ),
+              ('Starts tomorrow', todayDate.add(const Duration(days: 1))),
+            ])
+              EmployeeTask(
+                task: TaskRecord(
+                  taskId: entry.$1,
+                  title: entry.$1,
+                  status: 'assigned',
+                  startDate: _dateString(entry.$2),
+                  dueDate: taskDueDate,
+                ),
+                crewLeaderName: null,
+                crewLeaderAssigned: false,
+                workerNames: const [],
+              ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardPage(
+            authenticationService: authenticationService,
+            taskDashboardService: taskService,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Starts today'), findsOneWidget);
+      expect(find.text('Started yesterday'), findsNothing);
+      expect(find.text('Starts tomorrow'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await authenticationService.dispose();
+    }
+  });
+
   testWidgets('refresh updates overdue and completion progress', (
     tester,
   ) async {
@@ -504,6 +623,7 @@ void main() {
       task: TaskRecord(
         taskId: 'TASK-REFRESH',
         title: 'Refresh task',
+        startDate: _indiaTodayString(),
         dueAt: now.subtract(const Duration(days: 1)).toIso8601String(),
         status: status,
       ),
@@ -672,13 +792,125 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Prawah Sarthi'), findsOneWidget);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
     final appBarTitle = tester.widget<Text>(find.text('Prawah Sarthi'));
     expect(appBarTitle.style?.fontFamily, 'PT Serif');
-    expect(appBarTitle.style?.fontSize, 22);
+    expect(appBarTitle.style?.fontSize, 20);
     expect(appBarTitle.style?.fontWeight, FontWeight.w700);
-    expect(appBarTitle.style?.fontStyle, FontStyle.italic);
+    expect(appBarTitle.style?.fontStyle, isNot(FontStyle.italic));
+    expect(find.byKey(const Key('common-app-logo')), findsOneWidget);
     expect(find.text('Welcome, Asha Sharma'), findsOneWidget);
+    _expectWelcomeRoleBadge(tester, 'SUPERVISOR');
+    expect(find.text('SUPERVISOR DASHBOARD'), findsNothing);
+    expect(
+      find.text(
+        'Track field operations and keep every service request moving.',
+      ),
+      findsNothing,
+    );
+    final supervisorBackground = tester.widget<Image>(
+      find.byKey(const Key('supervisor-welcome-card-background')),
+    );
+    expect(
+      supervisorBackground.image,
+      isA<AssetImage>().having(
+        (asset) => asset.assetName,
+        'assetName',
+        'assets/images/card_purple.png',
+      ),
+    );
+    expect(supervisorBackground.fit, BoxFit.cover);
+    final supervisorTransform = tester.widget<Transform>(
+      find
+          .ancestor(
+            of: find.byKey(const Key('supervisor-welcome-card-background')),
+            matching: find.byType(Transform),
+          )
+          .first,
+    );
+    expect(
+      supervisorTransform.transform.getMaxScaleOnAxis(),
+      closeTo(1.05, 0.001),
+    );
+    expect(
+      find.ancestor(
+        of: find.byKey(const Key('supervisor-welcome-card-background')),
+        matching: find.byType(ClipRRect),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Awaiting assignment'), findsOneWidget);
+    final overviewFinder = find.byKey(const Key('supervisor-task-overview'));
+    final overview = tester.widget<Container>(overviewFinder);
+    expect(overview.padding, const EdgeInsets.all(12));
+    final overviewDecoration = overview.decoration! as BoxDecoration;
+    expect(overviewDecoration.borderRadius, BorderRadius.circular(16));
+    expect(
+      (overviewDecoration.border! as Border).top,
+      const BorderSide(color: Color(0xFFD5DBDD), width: 1),
+    );
+    final statCards = find.descendant(
+      of: overviewFinder,
+      matching: find.byType(Card),
+    );
+    expect(statCards, findsNWidgets(4));
+    final cardRects = [
+      for (var index = 0; index < 4; index++)
+        tester.getRect(statCards.at(index)),
+    ];
+    expect(cardRects[0].height, cardRects[1].height);
+    expect(cardRects[0].height, cardRects[2].height);
+    expect(cardRects[0].height, cardRects[3].height);
+    expect(cardRects[0].top, cardRects[1].top);
+    expect(cardRects[2].top, cardRects[3].top);
+    expect(cardRects[0].left, lessThan(cardRects[1].left));
+    expect(cardRects[0].top, lessThan(cardRects[2].top));
+    final firstStatCard = statCards.first;
+    final statCard = tester.widget<Card>(firstStatCard);
+    expect(
+      statCard.shape,
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    );
+    expect(
+      tester
+          .widget<Padding>(
+            find.descendant(
+              of: firstStatCard,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Padding &&
+                    widget.padding == const EdgeInsets.all(12),
+              ),
+            ),
+          )
+          .padding,
+      const EdgeInsets.all(12),
+    );
+    final statCardColumn = tester.widget<Column>(
+      find.descendant(of: firstStatCard, matching: find.byType(Column)).first,
+    );
+    expect(
+      tester
+          .widget<SizedBox>(find.byWidget(statCardColumn.children[1]).first)
+          .height,
+      4,
+    );
+    final overviewWrap = tester.widget<Wrap>(
+      find.descendant(of: overviewFinder, matching: find.byType(Wrap)),
+    );
+    expect(overviewWrap.spacing, 8);
+    expect(overviewWrap.runSpacing, 8);
+    final iconCircle = tester.widget<CircleAvatar>(
+      find.descendant(of: statCards.first, matching: find.byType(CircleAvatar)),
+    );
+    expect(iconCircle.radius, 20);
+    expect(
+      find.ancestor(
+        of: find.text('Awaiting assignment'),
+        matching: find.byType(FittedBox),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Unassigned street repair'), findsOneWidget);
     expect(taskService.dashboardLoadCount, 0);
 
@@ -799,8 +1031,17 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('create-task-submit')));
     await tester.tap(find.byKey(const Key('create-task-submit')));
     await tester.pumpAndSettle();
+    expect(find.text('Start date and due date are required.'), findsOneWidget);
+
+    await _selectToday(tester, const Key('create-task-start-date'));
+    await _selectToday(tester, const Key('create-task-due-date'));
+    await tester.ensureVisible(find.byKey(const Key('create-task-submit')));
+    await tester.tap(find.byKey(const Key('create-task-submit')));
+    await tester.pumpAndSettle();
 
     expect(supervisorService.lastCreatedTask?.title, 'Repair damaged sidewalk');
+    expect(supervisorService.lastCreatedTask?.startDate, _localTodayString());
+    expect(supervisorService.lastCreatedTask?.dueDate, _localTodayString());
     expect(find.text('Repair damaged sidewalk'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -817,7 +1058,7 @@ void main() {
       roleClaim: 'crew_leader',
     );
     final taskService = _FakeTaskDashboardService(
-      const EmployeeDashboardData(
+      EmployeeDashboardData(
         role: UserRole.crewLeader,
         firstName: 'Ravi',
         lastName: 'Singh',
@@ -830,6 +1071,7 @@ void main() {
               serviceType: 'Drainage',
               address: 'Park Avenue',
               priority: 'Normal',
+              startDate: _indiaTodayString(),
               status: 'In Progress',
             ),
             crewLeaderName: null,
@@ -863,7 +1105,7 @@ void main() {
     );
     expect(find.text('Mina Patel'), findsNothing);
     expect(find.text('In Progress'), findsOneWidget);
-    expect(find.text('Crew Leader'), findsOneWidget);
+    _expectWelcomeRoleBadge(tester, 'CREW LEADER');
     _expectWelcomeCardAsset(tester, 'assets/images/card_green.png');
 
     final taskCard = find
@@ -889,6 +1131,118 @@ void main() {
     await authenticationService.dispose();
   });
 
+  testWidgets('assignment pickers search names and Municipal IDs', (
+    tester,
+  ) async {
+    final task = TaskRecord(
+      taskId: 'TASK-SEARCH',
+      title: 'Searchable task',
+      status: 'submitted',
+    );
+    final workforce = [
+      const SupervisorPerson(
+        id: 'worker-1',
+        firstName: 'Mina',
+        lastName: 'Patel',
+        municipalId: 'WRK-021',
+        role: UserRole.fieldWorker,
+        access: true,
+      ),
+      const SupervisorPerson(
+        id: 'leader-1',
+        firstName: 'Ravi',
+        lastName: 'Singh',
+        municipalId: 'CL-001',
+        role: UserRole.crewLeader,
+        access: true,
+      ),
+      const SupervisorPerson(
+        id: 'inspector-1',
+        firstName: 'Asha',
+        lastName: 'Sharma',
+        municipalId: 'INS-007',
+        role: UserRole.inspector,
+        access: true,
+      ),
+    ];
+    final dashboard = SupervisorDashboardSnapshot(
+      tasks: [task],
+      workforce: workforce,
+      assignments: const [],
+    );
+    final service = _FakeSupervisorDashboardService(dashboard);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupervisorTaskDetailsPage(
+          task: task,
+          dashboard: dashboard,
+          service: service,
+          onSaved: _noOpAsync,
+          onBackPressed: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Field workers'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('assignment-worker-search')),
+      'mInA',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mina Patel'), findsOneWidget);
+    expect(find.text('WRK-021 · Field Worker'), findsOneWidget);
+    await tester.tap(find.text('Mina Patel'));
+    await tester.enterText(
+      find.byKey(const Key('assignment-worker-search')),
+      'missing-person',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No member found'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('assignment-worker-search')),
+      'WRK-021',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+            find.widgetWithText(CheckboxListTile, 'Mina Patel'),
+          )
+          .value,
+      isTrue,
+    );
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mina Patel'), findsOneWidget);
+
+    await tester.tap(find.text('Crew leader'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('assignment-member-search')),
+      'cl-00',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Ravi Singh'), findsOneWidget);
+    expect(find.text('CL-001 · Crew Leader'), findsOneWidget);
+    await tester.tap(find.text('Ravi Singh'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Inspector'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('assignment-member-search')),
+      'asha',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Asha Sharma'), findsOneWidget);
+    expect(find.text('INS-007 · Inspector'), findsOneWidget);
+    await tester.tap(find.text('Asha Sharma'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('inspector sees crew leader and inspection actions', (
     tester,
   ) async {
@@ -901,7 +1255,7 @@ void main() {
       roleClaim: 'inspector',
     );
     final service = _FakeTaskDashboardService(
-      const EmployeeDashboardData(
+      EmployeeDashboardData(
         role: UserRole.inspector,
         firstName: 'Neha',
         lastName: 'Verma',
@@ -911,6 +1265,7 @@ void main() {
               taskId: 'TASK-INSPECT',
               title: 'Drainage Cleaning',
               address: 'Sector 5, Dehradun',
+              startDate: _indiaTodayString(),
               status: 'submitted',
               taskFeedback: 'Crew members cleared the drainage line.',
             ),
@@ -947,6 +1302,7 @@ void main() {
     expect(find.text('Crew leader: Ravi Singh'), findsNothing);
     expect(find.text('Status: Inspection Pending'), findsNothing);
     expect(find.text('Inspection'), findsOneWidget);
+    _expectWelcomeRoleBadge(tester, 'INSPECTOR');
     _expectWelcomeCardAsset(tester, 'assets/images/card_blue.png');
     await tester.ensureVisible(find.text('View Details'));
     await tester.tap(find.text('View Details'));
@@ -1139,10 +1495,146 @@ void main() {
 
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
-    expect(find.text('Profile'), findsNWidgets(2));
+    expect(find.text('Profile'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await authenticationService.dispose();
+  });
+
+  testWidgets('shared profile shows role theme and missing values', (
+    tester,
+  ) async {
+    const roleAssets = {
+      UserRole.supervisor: 'assets/images/card_purple.png',
+      UserRole.fieldWorker: 'assets/images/card_orange.png',
+      UserRole.crewLeader: 'assets/images/card_green.png',
+      UserRole.inspector: 'assets/images/card_green.png',
+    };
+
+    for (final entry in roleAssets.entries) {
+      var signedOut = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProfileScreen(
+              name: 'Ravi Singh',
+              role: entry.key,
+              municipalId: 'WRK-001',
+              email: 'ravi@example.test',
+              phone: null,
+              isSigningOut: false,
+              onSignOut: () async => signedOut = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final header = tester.widget<Image>(
+        find.byKey(const Key('profile-header-image')),
+      );
+      expect(
+        header.image,
+        isA<AssetImage>().having(
+          (image) => image.assetName,
+          'assetName',
+          entry.value,
+        ),
+      );
+      expect(header.fit, BoxFit.cover);
+      expect(
+        (tester
+                    .widget<Container>(find.byKey(const Key('profile-card')))
+                    .decoration!
+                as BoxDecoration)
+            .borderRadius,
+        BorderRadius.circular(24),
+      );
+      expect(find.text('RS'), findsOneWidget);
+      expect(find.text('Municipal ID'), findsOneWidget);
+      expect(find.text('WRK-001'), findsOneWidget);
+      expect(find.text('ravi@example.test'), findsOneWidget);
+      expect(find.text('Not added'), findsOneWidget);
+      expect(find.text('Profile ID'), findsNothing);
+      expect(find.text('Access'), findsNothing);
+      expect(find.byKey(const Key('profile-initials-avatar')), findsOneWidget);
+
+      final signOut = find.byKey(const Key('profile-sign-out'));
+      await tester.ensureVisible(signOut);
+      await tester.tap(signOut);
+      await tester.pumpAndSettle();
+      expect(signedOut, isTrue);
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('supervisor quick actions fit a narrow screen and open Report', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupervisorDashboardPage(
+          profile: const EmployeeProfile(
+            userId: 'supervisor-1',
+            role: UserRole.supervisor,
+            firstName: 'Sita',
+            lastName: 'Supervisor',
+          ),
+          dashboard: const SupervisorDashboardSnapshot(
+            tasks: [],
+            workforce: [],
+            assignments: [],
+          ),
+          isLoading: false,
+          error: null,
+          isSigningOut: false,
+          signOutError: null,
+          onRetry: _noOpAsync,
+          onSignOut: _noOpAsync,
+          service: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final quickActionPanel = find.byKey(const Key('supervisor-quick-actions'));
+    expect(find.text('Assign Task'), findsOneWidget);
+    expect(find.text('Report'), findsNWidgets(2));
+    expect(find.text('View All Tasks'), findsNothing);
+    final reportAction = find.byKey(const Key('quick-action-report'));
+    await tester.ensureVisible(reportAction);
+    final actionRects = [
+      tester.getRect(find.byKey(const Key('quick-action-create-task'))),
+      tester.getRect(find.byKey(const Key('quick-action-assign-task'))),
+      tester.getRect(reportAction),
+    ];
+    expect(actionRects[0].top, actionRects[1].top);
+    expect(actionRects[0].top, actionRects[2].top);
+    expect(actionRects[0].width, closeTo(actionRects[1].width, 0.1));
+    expect(actionRects[1].width, closeTo(actionRects[2].width, 0.1));
+    expect(actionRects[2].right, lessThanOrEqualTo(320));
+    expect(
+      find.descendant(of: quickActionPanel, matching: find.byType(Wrap)),
+      findsOneWidget,
+    );
+
+    await tester.tap(reportAction);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PrawahBottomNavigationBar>(
+            find.byType(PrawahBottomNavigationBar),
+          )
+          .selectedIndex,
+      3,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('Tasks tab filters assigned tasks by selected due date', (
@@ -1396,7 +1888,7 @@ void main() {
     expect(middleChipMaterial.color, const Color(0xFFDDF2E5));
 
     final selectedRangeLabel = formatRange(rangeStart, rangeEnd);
-    await tester.tap(find.text('Dashboard').last);
+    await tester.tap(find.text('Home').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tasks').last);
     await tester.pumpAndSettle();
@@ -1581,7 +2073,7 @@ void main() {
         .state<ScrollableState>(tasksScrollable)
         .position
         .pixels;
-    await tester.tap(find.text('Dashboard').last);
+    await tester.tap(find.text('Home').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tasks').last);
     await tester.pumpAndSettle();
@@ -1714,7 +2206,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Field Worker'), findsOneWidget);
+    expect(find.text('FIELD WORKER'), findsOneWidget);
     expect(
       find.textContaining('Unable to load assigned tasks.'),
       findsOneWidget,
@@ -1759,14 +2251,885 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
-      expect(find.text('Request Leave'), findsOneWidget);
-      await tester.tap(find.text('Request Leave'));
+      expect(find.text('Asha Sharma'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.text(role.label.toUpperCase()),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('drawer-sign-out')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.text('Notifications'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: find.byType(Drawer), matching: find.text('Tasks')),
+        findsNothing,
+      );
+      if (role == UserRole.fieldWorker) {
+        expect(
+          find.descendant(
+            of: find.byType(Drawer),
+            matching: find.text('Request Leave'),
+          ),
+          findsNothing,
+        );
+        await tester.tap(find.byTooltip('Close navigation menu'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Request Leave'));
+      } else {
+        expect(
+          find.descendant(
+            of: find.byType(Drawer),
+            matching: find.text('Request Leave'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Request Leave'));
+      }
       await tester.pumpAndSettle();
       expect(find.byType(EmployeeLeaveRequestsPage), findsOneWidget);
+      if (role == UserRole.fieldWorker) {
+        expect(
+          tester
+              .widget<PrawahBottomNavigationBar>(
+                find.byType(PrawahBottomNavigationBar),
+              )
+              .selectedIndex,
+          2,
+        );
+        expect(find.byTooltip('Open navigation menu'), findsOneWidget);
+        expect(find.byType(BackButton), findsNothing);
+
+        await tester.enterText(
+          find.byKey(const Key('leave-reason')),
+          'Personal appointment.',
+        );
+        await tester.tap(find.text('Home').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Request Leave').last);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<TextFormField>(find.byKey(const Key('leave-reason')))
+              .controller!
+              .text,
+          'Personal appointment.',
+        );
+      }
 
       await tester.pumpWidget(const SizedBox.shrink());
       await authenticationService.dispose();
     }
+  });
+
+  testWidgets('notifications update the badge and open their related item', (
+    tester,
+  ) async {
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: UserRole.fieldWorker.assignmentRole,
+    );
+    final taskService = _FakeTaskDashboardService(
+      const EmployeeDashboardData(
+        role: UserRole.fieldWorker,
+        firstName: 'Asha',
+        lastName: 'Sharma',
+        tasks: [],
+      ),
+    );
+    final leaveService = _FakeLeaveRequestService()
+      ..seed(
+        _leaveRequest(
+          id: 'leave-approved',
+          userId: 'test-user-id',
+          role: 'worker',
+          status: 'approved',
+          reason: 'Medical appointment.',
+        ),
+      );
+    final notificationService = _FakeNotificationService()
+      ..seed(
+        AppNotification(
+          id: 'notification-leave',
+          recipientId: 'test-user-id',
+          title: 'Leave request approved',
+          message: 'Your leave request was approved.',
+          type: 'leave_approved',
+          relatedItemType: 'leave_request',
+          relatedItemId: 'leave-approved',
+          createdAt: DateTime.now(),
+          isRead: false,
+        ),
+      );
+    addTearDown(authenticationService.dispose);
+    addTearDown(leaveService.dispose);
+    addTearDown(notificationService.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+          leaveRequestService: leaveService,
+          notificationService: notificationService,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PrawahAppBar>(find.byType(PrawahAppBar))
+          .unreadNotificationCount,
+      1,
+    );
+
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave request approved'), findsOneWidget);
+    expect(notificationService.markAllReadCount, 1);
+    expect(notificationService.notifications.single.isRead, isTrue);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PrawahAppBar>(find.byType(PrawahAppBar))
+          .unreadNotificationCount,
+      0,
+    );
+
+    notificationService.add(
+      AppNotification(
+        id: 'notification-leave-latest',
+        recipientId: 'test-user-id',
+        title: 'Leave decision',
+        message: 'Your leave request is approved.',
+        type: 'leave_approved',
+        relatedItemType: 'leave_request',
+        relatedItemId: 'leave-approved',
+        createdAt: DateTime.now().add(const Duration(seconds: 1)),
+        isRead: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PrawahAppBar>(find.byType(PrawahAppBar))
+          .unreadNotificationCount,
+      1,
+    );
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    notificationService.add(
+      AppNotification(
+        id: 'notification-live',
+        recipientId: 'test-user-id',
+        title: 'New leave update',
+        message: 'A new leave update arrived.',
+        type: 'leave_approved',
+        relatedItemType: 'leave_request',
+        relatedItemId: 'leave-approved',
+        createdAt: DateTime.now().add(const Duration(seconds: 2)),
+        isRead: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('New leave update'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('notification-notification-live')));
+    await tester.pumpAndSettle();
+    expect(find.byType(EmployeeLeaveNotificationDetailsPage), findsOneWidget);
+    expect(find.text('Medical appointment.'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PrawahAppBar>(find.byType(PrawahAppBar))
+          .unreadNotificationCount,
+      1,
+    );
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PrawahAppBar>(find.byType(PrawahAppBar))
+          .unreadNotificationCount,
+      0,
+    );
+  });
+
+  testWidgets('empty notifications show the empty state', (tester) async {
+    final service = _FakeNotificationService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NotificationsPage(
+          recipientId: 'test-user-id',
+          service: service,
+          accentColor: const Color(0xFFD57936),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No notifications yet'), findsOneWidget);
+  });
+
+  testWidgets('crew leaders and inspectors have a Report bottom tab', (
+    tester,
+  ) async {
+    for (final role in [UserRole.crewLeader, UserRole.inspector]) {
+      final authenticationService = _FakeAuthenticationService(
+        roleClaim: role.assignmentRole,
+      );
+      final taskService = _FakeTaskDashboardService(
+        EmployeeDashboardData(
+          role: role,
+          firstName: 'Asha',
+          lastName: 'Sharma',
+          tasks: const [],
+        ),
+      );
+      final reportService = _FakeTaskReportService();
+      addTearDown(reportService.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardPage(
+            authenticationService: authenticationService,
+            taskDashboardService: taskService,
+            taskReportService: reportService,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Report'), findsOneWidget);
+      await tester.tap(find.text('Report'));
+      await tester.pumpAndSettle();
+      expect(find.text('Report New Task'), findsOneWidget);
+      expect(find.byType(PrawahBottomNavigationBar), findsOneWidget);
+      expect(
+        tester
+            .widget<PrawahBottomNavigationBar>(
+              find.byType(PrawahBottomNavigationBar),
+            )
+            .selectedIndex,
+        2,
+      );
+      expect(find.byType(BackButton), findsNothing);
+      expect(find.byTooltip('Open navigation menu'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(PrawahBottomNavigationBar),
+          matching: find.text('Home'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(PrawahBottomNavigationBar),
+          matching: find.text('Report'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Report New Task'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await authenticationService.dispose();
+    }
+  });
+
+  testWidgets('employee reports filter by India submission date', (
+    tester,
+  ) async {
+    final service = _FakeTaskReportService();
+    addTearDown(service.dispose);
+    final today = DateUtils.dateOnly(
+      DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)),
+    );
+    final indiaMidnightUtc = DateTime.utc(
+      today.year,
+      today.month,
+      today.day,
+    ).subtract(const Duration(hours: 5, minutes: 30));
+    service
+      ..seed(
+        _taskReport(
+          reportId: 'india-yesterday',
+          title: 'Submitted before India midnight',
+          submittedBy: 'inspector-user',
+          createdAt: indiaMidnightUtc.subtract(const Duration(seconds: 1)),
+        ),
+      )
+      ..seed(
+        _taskReport(
+          reportId: 'india-today',
+          title: 'Submitted after India midnight',
+          submittedBy: 'inspector-user',
+          createdAt: indiaMidnightUtc.add(const Duration(seconds: 1)),
+        ),
+      );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EmployeeTaskReportsTab(
+            profile: const EmployeeProfile(
+              userId: 'inspector-user',
+              role: UserRole.inspector,
+              firstName: 'Isha',
+              lastName: 'Patel',
+            ),
+            service: service,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Submitted after India midnight'), findsOneWidget);
+    expect(find.text('Submitted before India midnight'), findsNothing);
+    final yesterday = today.subtract(const Duration(days: 1));
+    await tester.tap(find.byKey(const Key('select-report-date')));
+    await tester.pumpAndSettle();
+    final pickerLocalizations = MaterialLocalizations.of(
+      tester.element(find.byType(Dialog)),
+    );
+    Future<void> tapRangeDate(DateTime date) async {
+      final label = RegExp(
+        '${date.day}, ${pickerLocalizations.formatFullDate(date)}',
+      );
+      await tester.tap(find.bySemanticsLabel(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tapRangeDate(yesterday);
+    await tapRangeDate(today);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Submitted before India midnight'), findsOneWidget);
+    expect(find.text('Submitted after India midnight'), findsOneWidget);
+    final selectedRangeLabel = tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('select-report-date')),
+            matching: find.byType(Text),
+          ),
+        )
+        .data;
+
+    await tester.tap(find.text('Submitted after India midnight'));
+    await tester.pumpAndSettle();
+    expect(find.text('Submitted after India midnight'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Submitted after India midnight'), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('select-report-date')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      selectedRangeLabel,
+    );
+
+    await tester.tap(
+      find.byKey(
+        Key(
+          'report-date-${yesterday.year}-${yesterday.month}-${yesterday.day}',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Submitted before India midnight'), findsOneWidget);
+    expect(find.text('Submitted after India midnight'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('supervisor can show pending reports from other dates', (
+    tester,
+  ) async {
+    final service = _FakeTaskReportService();
+    addTearDown(service.dispose);
+    service
+      ..seed(
+        _taskReport(
+          reportId: 'pending-today',
+          title: 'Report from today',
+          createdAt: DateTime.now(),
+        ),
+      )
+      ..seed(
+        _taskReport(
+          reportId: 'pending-yesterday',
+          title: 'Missed report from yesterday',
+          createdAt: DateTime.now().subtract(const Duration(days: 1)),
+        ),
+      )
+      ..seed(
+        _taskReport(
+          reportId: 'rejected-yesterday',
+          title: 'Rejected report from yesterday',
+          status: 'rejected',
+          createdAt: DateTime.now().subtract(const Duration(days: 1)),
+        ),
+      );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SupervisorTaskReportsTab(
+            service: service,
+            onAccept: (_) async => null,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Report from today'), findsOneWidget);
+    expect(find.text('Missed report from yesterday'), findsNothing);
+    expect(
+      find.textContaining('1 pending report from other dates'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('show-pending-reports-other-dates')));
+    await tester.pumpAndSettle();
+    expect(find.text('Missed report from yesterday'), findsOneWidget);
+    expect(find.text('Rejected report from yesterday'), findsNothing);
+    await tester.tap(find.text('Show selected date'));
+    await tester.pumpAndSettle();
+    expect(find.text('Report from today'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('crew leader submits a report and sees its status', (
+    tester,
+  ) async {
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: UserRole.crewLeader.assignmentRole,
+    );
+    final taskService = _FakeTaskDashboardService(
+      const EmployeeDashboardData(
+        role: UserRole.crewLeader,
+        firstName: 'Ravi',
+        lastName: 'Singh',
+        tasks: [],
+      ),
+    );
+    final reportService = _FakeTaskReportService()
+      ..seed(
+        _taskReport(
+          reportId: 'old-rejected-report',
+          title: 'Old rejected report',
+          status: 'rejected',
+          rejectionReason: 'Add a clearer street location.',
+        ),
+      );
+    addTearDown(reportService.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+          taskReportService: reportService,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Report'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Reason: Add a clearer street location.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Report New Task'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('report-title')),
+      'New blocked drain',
+    );
+    await tester.enterText(
+      find.byKey(const Key('report-description')),
+      'Drain is blocked and water is pooling.',
+    );
+    await tester.enterText(
+      find.byKey(const Key('report-location')),
+      '12 Main Road',
+    );
+    await tester.ensureVisible(find.byKey(const Key('report-submit')));
+    await tester.tap(find.byKey(const Key('report-submit')));
+    await tester.pumpAndSettle();
+
+    expect(reportService.submissionCount, 1);
+    expect(find.text('New blocked drain'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
+    expect(find.text('12 Main Road'), findsNWidgets(2));
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PrawahBottomNavigationBar),
+        matching: find.text('Home'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PrawahBottomNavigationBar),
+        matching: find.text('Report'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('New blocked drain'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
+  });
+
+  testWidgets(
+    'supervisor Report opens reports and Analytics is in the drawer',
+    (tester) async {
+      final authenticationService = _FakeAuthenticationService(
+        roleClaim: UserRole.supervisor.assignmentRole,
+      );
+      final taskService = _FakeTaskDashboardService(
+        const EmployeeDashboardData(
+          role: UserRole.supervisor,
+          firstName: 'Sam',
+          lastName: 'Supervisor',
+          tasks: [],
+        ),
+      );
+      final supervisorService = _FakeSupervisorDashboardService(
+        const SupervisorDashboardSnapshot(
+          tasks: [],
+          workforce: [],
+          assignments: [],
+        ),
+      );
+      final reportService = _FakeTaskReportService();
+      addTearDown(reportService.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardPage(
+            authenticationService: authenticationService,
+            taskDashboardService: taskService,
+            supervisorDashboardService: supervisorService,
+            taskReportService: reportService,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final reportAction = find.byKey(const Key('quick-action-report'));
+      await tester.ensureVisible(reportAction);
+      await tester.pumpAndSettle();
+      await tester.tap(reportAction);
+      await tester.pumpAndSettle();
+      expect(find.text('Task Reports'), findsOneWidget);
+      expect(find.byType(SupervisorDashboardPage), findsOneWidget);
+      expect(
+        tester
+            .widget<PrawahBottomNavigationBar>(
+              find.byType(PrawahBottomNavigationBar),
+            )
+            .selectedIndex,
+        3,
+      );
+      expect(find.byType(BackButton), findsNothing);
+      expect(find.byTooltip('Open navigation menu'), findsOneWidget);
+      expect(find.byTooltip('Refresh reports'), findsOneWidget);
+      expect(reportService.supervisorReportLoadCount, 1);
+      await tester.tap(find.byKey(const Key('refresh-supervisor-reports')));
+      await tester.pumpAndSettle();
+      expect(reportService.supervisorReportLoadCount, 2);
+
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(PrawahBottomNavigationBar),
+          matching: find.text('Report'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(reportService.supervisorReportLoadCount, 2);
+
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analytics'));
+      await tester.pumpAndSettle();
+      expect(find.text('Analytics'), findsOneWidget);
+      expect(find.text('Operations reports'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await authenticationService.dispose();
+    },
+  );
+
+  testWidgets('inspector can submit and view a report', (tester) async {
+    final reportService = _FakeTaskReportService();
+    addTearDown(reportService.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EmployeeTaskReportsTab(
+            profile: const EmployeeProfile(
+              userId: 'inspector-user',
+              role: UserRole.inspector,
+              firstName: 'Isha',
+              lastName: 'Patel',
+            ),
+            service: reportService,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Report New Task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('report-title')),
+      'Inspector field report',
+    );
+    await tester.enterText(
+      find.byKey(const Key('report-description')),
+      'A damaged drain cover needs inspection.',
+    );
+    await tester.enterText(
+      find.byKey(const Key('report-location')),
+      '8 Market Road',
+    );
+    await tester.ensureVisible(find.byKey(const Key('report-submit')));
+    await tester.tap(find.byKey(const Key('report-submit')));
+    await tester.pumpAndSettle();
+
+    expect(reportService.submissionCount, 1);
+    expect(find.text('Inspector field report'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('report errors show simple messages without backend details', (
+    tester,
+  ) async {
+    final reportService = _FakeTaskReportService()
+      ..submissionFailure = const FormatException('sensitive backend detail');
+    addTearDown(reportService.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EmployeeTaskReportsTab(
+            profile: const EmployeeProfile(
+              userId: 'crew-leader-user',
+              role: UserRole.crewLeader,
+              firstName: 'Ravi',
+              lastName: 'Singh',
+            ),
+            service: reportService,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Report New Task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('report-title')),
+      'Blocked drain',
+    );
+    await tester.enterText(
+      find.byKey(const Key('report-description')),
+      'Drain is blocked.',
+    );
+    await tester.enterText(
+      find.byKey(const Key('report-location')),
+      '8 Market Road',
+    );
+    await tester.ensureVisible(find.byKey(const Key('report-submit')));
+    await tester.tap(find.byKey(const Key('report-submit')));
+    await tester.pumpAndSettle();
+    final loggedError = tester.takeException();
+    expect(loggedError, isA<FormatException>());
+    expect(loggedError.toString(), contains('sensitive backend detail'));
+    expect(
+      find.text('Unable to submit report. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('sensitive backend detail'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('supervisor can reject and accept reports safely', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final authenticationService = _FakeAuthenticationService(
+      roleClaim: 'supervisor',
+    );
+    final taskService = _FakeTaskDashboardService(
+      const EmployeeDashboardData(
+        role: UserRole.supervisor,
+        firstName: 'Mina',
+        lastName: 'Patel',
+        tasks: [],
+      ),
+    );
+    final supervisorService = _FakeSupervisorDashboardService(
+      const SupervisorDashboardSnapshot(
+        tasks: [],
+        workforce: [],
+        assignments: [],
+      ),
+    );
+    final reportService = _FakeTaskReportService()
+      ..seed(
+        _taskReport(reportId: 'report-reject', title: 'Unclear pipe issue'),
+      )
+      ..seed(
+        _taskReport(reportId: 'report-accept', title: 'Repair broken drain'),
+      );
+    addTearDown(reportService.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardPage(
+          authenticationService: authenticationService,
+          taskDashboardService: taskService,
+          supervisorDashboardService: supervisorService,
+          taskReportService: reportService,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('quick-action-report')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PrawahBottomNavigationBar>(
+            find.byType(PrawahBottomNavigationBar),
+          )
+          .selectedIndex,
+      3,
+    );
+    int pendingReportBadgeCount() => tester
+        .widget<PrawahBottomNavigationBar>(
+          find.byType(PrawahBottomNavigationBar),
+        )
+        .destinations[3]
+        .badgeCount;
+
+    expect(pendingReportBadgeCount(), 2);
+    expect(find.textContaining('Ravi Singh'), findsNWidgets(2));
+
+    await tester.tap(find.text('Unclear pipe issue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-reject')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-reject-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('A rejection reason is required.'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('report-rejection-reason')),
+      'Please add the exact street location.',
+    );
+    await tester.tap(find.byKey(const Key('report-reject-confirm')));
+    await tester.pumpAndSettle();
+    expect(reportService.reportById('report-reject').status, 'rejected');
+    expect(pendingReportBadgeCount(), 1);
+
+    await tester.tap(find.text('Repair broken drain'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-accept')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.descendant(
+              of: find.byKey(const Key('create-task-title')),
+              matching: find.byType(TextFormField),
+            ),
+          )
+          .controller!
+          .text,
+      'Repair broken drain',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.descendant(
+              of: find.byKey(const Key('create-task-address')),
+              matching: find.byType(TextFormField),
+            ),
+          )
+          .controller!
+          .text,
+      '12 Main Road',
+    );
+    expect(
+      tester
+          .widget<DropdownButtonFormField<String>>(
+            find.byKey(const Key('create-task-priority')),
+          )
+          .initialValue,
+      'high',
+    );
+
+    await tester.tap(find.byTooltip('Back to Home'));
+    await tester.pumpAndSettle();
+    expect(reportService.reportById('report-accept').status, 'pending');
+
+    await tester.tap(find.byKey(const Key('report-accept')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('create-task-department')),
+        matching: find.byType(TextFormField),
+      ),
+      'Public Works',
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('create-task-task-type')),
+        matching: find.byType(TextFormField),
+      ),
+      'Drain repair',
+    );
+    await _selectToday(tester, const Key('create-task-start-date'));
+    await _selectToday(tester, const Key('create-task-due-date'));
+    await tester.ensureVisible(find.byKey(const Key('create-task-submit')));
+    await tester.tap(find.byKey(const Key('create-task-submit')));
+    await tester.pumpAndSettle();
+
+    expect(reportService.acceptanceCount, 1);
+    expect(reportService.acceptedStartDate, _localTodayString());
+    expect(reportService.acceptedDueDate, _localTodayString());
+    expect(reportService.reportById('report-accept').status, 'accepted');
+    expect(pendingReportBadgeCount(), 0);
+    expect(find.text('Accepted'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await authenticationService.dispose();
   });
 
   testWidgets('employee submits a leave request and sees live decisions', (
@@ -1979,6 +3342,14 @@ void main() {
   ) async {
     final service = _FakeLeaveRequestService();
     addTearDown(service.dispose);
+    service.seed(
+      _leaveRequest(
+        id: 'pending-leave',
+        userId: 'worker-1',
+        role: 'worker',
+        status: 'pending',
+      ),
+    );
     await tester.pumpWidget(
       MaterialApp(
         home: SupervisorDashboardPage(
@@ -2006,6 +3377,52 @@ void main() {
     );
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
+    expect(find.text('Sita Supervisor'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.text('SUPERVISOR'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('drawer-badge-leave-requests')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byType(Drawer), matching: find.text('1')),
+      findsOneWidget,
+    );
+    for (final duplicate in [
+      'Home',
+      'Tasks',
+      'Workforce',
+      'Profile',
+      'Notifications',
+      'Refresh dashboard',
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.text(duplicate),
+        ),
+        findsNothing,
+      );
+    }
+    expect(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.text('Create Task'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.text('Analytics'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Leave Requests'));
     await tester.pumpAndSettle();
     expect(find.byType(SupervisorLeaveRequestsPage), findsOneWidget);
@@ -2133,7 +3550,63 @@ LeaveRequest _leaveRequest({
   );
 }
 
+TaskReport _taskReport({
+  String reportId = 'report-1',
+  String submittedBy = 'test-user-id',
+  String title = 'Blocked drain',
+  String status = 'pending',
+  String? rejectionReason,
+  DateTime? createdAt,
+}) {
+  final reviewedAt = status == 'pending' ? null : DateTime.now();
+  return TaskReport(
+    reportId: reportId,
+    submittedBy: submittedBy,
+    title: title,
+    description: 'Drain is blocked and water is pooling.',
+    location: '12 Main Road',
+    priority: 'high',
+    status: status,
+    createdAt: createdAt ?? DateTime.now(),
+    reviewedAt: reviewedAt,
+    rejectionReason: rejectionReason,
+    submitterName: 'Ravi Singh',
+    submitterMunicipalId: 'CL-001',
+    submitterRole: 'crew_leader',
+  );
+}
+
 Future<void> _noOpAsync() async {}
+
+String _indiaTodayString() {
+  final today = DateTime.now().toUtc().add(
+    const Duration(hours: 5, minutes: 30),
+  );
+  return '${today.year.toString().padLeft(4, '0')}-'
+      '${today.month.toString().padLeft(2, '0')}-'
+      '${today.day.toString().padLeft(2, '0')}';
+}
+
+String _localTodayString() {
+  final today = DateTime.now();
+  return '${today.year.toString().padLeft(4, '0')}-'
+      '${today.month.toString().padLeft(2, '0')}-'
+      '${today.day.toString().padLeft(2, '0')}';
+}
+
+String _dateString(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-'
+    '${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
+
+Future<void> _selectToday(WidgetTester tester, Key key) async {
+  final dateButton = find.byKey(key);
+  await tester.ensureVisible(dateButton);
+  await tester.tap(dateButton);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('OK'));
+  await tester.pumpAndSettle();
+}
 
 void _expectWelcomeCardAsset(WidgetTester tester, String assetName) {
   final imageFinder = find.byKey(const Key('welcome-card-background'));
@@ -2155,6 +3628,36 @@ void _expectWelcomeCardAsset(WidgetTester tester, String assetName) {
     tester.widget<Card>(find.byKey(const Key('welcome-card'))).clipBehavior,
     Clip.antiAlias,
   );
+}
+
+void _expectWelcomeRoleBadge(WidgetTester tester, String role) {
+  final badgeFinder = find.byKey(const Key('welcome-role-badge'));
+  expect(find.text(role), findsOneWidget);
+  final badge = tester.widget<Container>(badgeFinder);
+  expect(
+    badge.padding,
+    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+  );
+  final decoration = badge.decoration! as BoxDecoration;
+  expect(decoration.color, Colors.white.withValues(alpha: 0.15));
+  expect(decoration.borderRadius, BorderRadius.circular(999));
+  expect(decoration.border, isA<Border>());
+  final border = decoration.border! as Border;
+  expect(border.top.width, 1);
+  expect(border.top.color, Colors.white.withValues(alpha: 0.3));
+
+  final roleText = tester.widget<Text>(find.text(role));
+  expect(roleText.style?.color, Colors.white);
+  expect(roleText.style?.fontWeight, FontWeight.w500);
+  expect(roleText.style?.letterSpacing, 1);
+  expect(roleText.style?.fontSize, 11);
+
+  final badgeRect = tester.getRect(badgeFinder);
+  final textRect = tester.getRect(find.text(role));
+  expect(badgeRect.width - textRect.width, closeTo(30, 1));
+  expect(badgeRect.height - textRect.height, closeTo(14, 1));
+  final nameRect = tester.getRect(find.textContaining('Welcome,').first);
+  expect(badgeRect.top - nameRect.bottom, closeTo(12, 1));
 }
 
 InternetConnection _testInternetConnection() {
@@ -2292,8 +3795,9 @@ class _FakeSupervisorDashboardService implements SupervisorDashboardService {
     required String taskType,
     required String address,
     required String priority,
+    required String startDate,
+    required String dueDate,
     String? description,
-    String? dueDate,
     String? instructions,
   }) async {
     final task = TaskRecord(
@@ -2305,6 +3809,7 @@ class _FakeSupervisorDashboardService implements SupervisorDashboardService {
       priority: priority,
       description: description,
       instructions: instructions,
+      startDate: startDate,
       dueDate: dueDate,
       status: 'created',
       createdAt: DateTime.now().toUtc().toIso8601String(),
@@ -2320,7 +3825,17 @@ class _FakeSupervisorDashboardService implements SupervisorDashboardService {
 
   @override
   Future<SupervisorTaskDetails> loadTaskDetails(String taskId) {
-    throw UnimplementedError();
+    final task = snapshot.tasks.firstWhere((task) => task.taskId == taskId);
+    return Future.value(
+      SupervisorTaskDetails(
+        task: task,
+        assignments: const [],
+        assignmentHistory: const [],
+        statusHistory: const [],
+        evidence: const [],
+        people: snapshot.workforce,
+      ),
+    );
   }
 
   @override
@@ -2332,6 +3847,233 @@ class _FakeSupervisorDashboardService implements SupervisorDashboardService {
   }) async {
     throw UnimplementedError();
   }
+}
+
+class _FakeTaskReportService implements TaskReportService {
+  final List<TaskReport> reports = [];
+  final StreamController<void> _changes = StreamController<void>.broadcast(
+    sync: true,
+  );
+  Exception? submissionFailure;
+  int submissionCount = 0;
+  int acceptanceCount = 0;
+  int rejectionCount = 0;
+  int supervisorReportLoadCount = 0;
+  String? acceptedStartDate;
+  String? acceptedDueDate;
+
+  void seed(TaskReport report) => reports.add(report);
+
+  TaskReport reportById(String reportId) =>
+      reports.firstWhere((report) => report.reportId == reportId);
+
+  @override
+  Stream<List<TaskReport>> watchMyReports(String userId) async* {
+    List<TaskReport> forUser() {
+      final userReports = reports
+          .where((report) => report.submittedBy == userId)
+          .toList();
+      userReports.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return userReports;
+    }
+
+    yield forUser();
+    await for (final _ in _changes.stream) {
+      yield forUser();
+    }
+  }
+
+  @override
+  Future<TaskReport> loadMyReport({
+    required String userId,
+    required String reportId,
+  }) async {
+    final report = reportById(reportId);
+    if (report.submittedBy != userId) {
+      throw StateError('Report was not found.');
+    }
+    return report;
+  }
+
+  @override
+  Future<TaskReport> submitReport({
+    required String userId,
+    required String title,
+    required String description,
+    required String location,
+    required String priority,
+    Uint8List? photoBytes,
+  }) async {
+    if (submissionFailure != null) throw submissionFailure!;
+    submissionCount++;
+    final report = TaskReport(
+      reportId: 'report-$submissionCount',
+      submittedBy: userId,
+      title: title,
+      description: description,
+      location: location,
+      priority: priority,
+      status: 'pending',
+      createdAt: DateTime.now(),
+    );
+    reports.insert(0, report);
+    _changes.add(null);
+    return report;
+  }
+
+  @override
+  Future<List<TaskReport>> loadSupervisorReports() async {
+    supervisorReportLoadCount++;
+    final result = List<TaskReport>.of(reports)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return result;
+  }
+
+  @override
+  Future<TaskReport> rejectReport({
+    required String reportId,
+    required String reason,
+  }) async {
+    final report = reportById(reportId);
+    if (report.status != 'pending') {
+      throw StateError('Report has already been reviewed.');
+    }
+    rejectionCount++;
+    final updated = _updatedReport(
+      report,
+      status: 'rejected',
+      rejectionReason: reason,
+    );
+    _replace(updated);
+    return updated;
+  }
+
+  @override
+  Future<TaskRecord> acceptReport({
+    required String reportId,
+    required String title,
+    required String department,
+    required String taskType,
+    required String address,
+    required String priority,
+    required String startDate,
+    required String dueDate,
+    String? description,
+    String? instructions,
+  }) async {
+    final report = reportById(reportId);
+    if (report.status != 'pending') {
+      throw StateError('Report has already been reviewed.');
+    }
+    acceptanceCount++;
+    acceptedStartDate = startDate;
+    acceptedDueDate = dueDate;
+    _replace(_updatedReport(report, status: 'accepted'));
+    return TaskRecord(
+      taskId: 'task-from-$reportId',
+      title: title,
+      department: department,
+      taskType: taskType,
+      address: address,
+      priority: priority,
+      description: description,
+      instructions: instructions,
+      startDate: startDate,
+      dueDate: dueDate,
+      status: 'created',
+    );
+  }
+
+  @override
+  Future<String> createPhotoSignedUrl(String storagePath) async =>
+      'https://storage.test/$storagePath';
+
+  TaskReport _updatedReport(
+    TaskReport report, {
+    required String status,
+    String? rejectionReason,
+  }) {
+    return TaskReport(
+      reportId: report.reportId,
+      submittedBy: report.submittedBy,
+      title: report.title,
+      description: report.description,
+      location: report.location,
+      priority: report.priority,
+      status: status,
+      createdAt: report.createdAt,
+      photoStoragePath: report.photoStoragePath,
+      reviewedAt: DateTime.now(),
+      rejectionReason: rejectionReason,
+      submitterName: report.submitterName,
+      submitterMunicipalId: report.submitterMunicipalId,
+      submitterRole: report.submitterRole,
+    );
+  }
+
+  void _replace(TaskReport report) {
+    final index = reports.indexWhere(
+      (item) => item.reportId == report.reportId,
+    );
+    reports[index] = report;
+    _changes.add(null);
+  }
+
+  Future<void> dispose() => _changes.close();
+}
+
+class _FakeNotificationService implements NotificationService {
+  final List<AppNotification> notifications = [];
+  final StreamController<List<AppNotification>> _changes =
+      StreamController<List<AppNotification>>.broadcast(sync: true);
+  int markAllReadCount = 0;
+
+  void seed(AppNotification notification) => notifications.add(notification);
+
+  void add(AppNotification notification) {
+    notifications.insert(0, notification);
+    _changes.add(List<AppNotification>.unmodifiable(notifications));
+  }
+
+  @override
+  Stream<List<AppNotification>> watchNotifications(String recipientId) {
+    List<AppNotification> ownNotifications() => notifications
+        .where((notification) => notification.recipientId == recipientId)
+        .toList(growable: false);
+
+    return Stream<List<AppNotification>>.multi((controller) {
+      controller.add(ownNotifications());
+      final subscription = _changes.stream.listen(
+        (_) => controller.add(ownNotifications()),
+      );
+      controller.onCancel = subscription.cancel;
+    });
+  }
+
+  @override
+  Future<void> markAllRead(String recipientId) async {
+    markAllReadCount++;
+    for (var index = 0; index < notifications.length; index++) {
+      final notification = notifications[index];
+      if (notification.recipientId != recipientId || notification.isRead) {
+        continue;
+      }
+      notifications[index] = AppNotification(
+        id: notification.id,
+        recipientId: notification.recipientId,
+        title: notification.title,
+        message: notification.message,
+        type: notification.type,
+        relatedItemType: notification.relatedItemType,
+        relatedItemId: notification.relatedItemId,
+        createdAt: notification.createdAt,
+        isRead: true,
+      );
+    }
+    _changes.add(List<AppNotification>.unmodifiable(notifications));
+  }
+
+  Future<void> dispose() => _changes.close();
 }
 
 class _FakeLeaveRequestService implements LeaveRequestService {
@@ -2388,6 +4130,18 @@ class _FakeLeaveRequestService implements LeaveRequestService {
     );
     requests.insert(0, request);
     _notifyChanged();
+    return request;
+  }
+
+  @override
+  Future<LeaveRequest> loadMyRequest({
+    required String userId,
+    required String requestId,
+  }) async {
+    final request = requestById(requestId);
+    if (request.userId != userId) {
+      throw StateError('Leave request was not found.');
+    }
     return request;
   }
 

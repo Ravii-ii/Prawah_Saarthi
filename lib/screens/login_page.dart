@@ -7,8 +7,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/authentication_service.dart';
 import '../services/leave_request_service.dart';
+import '../services/notification_service.dart';
 import '../services/supervisor_dashboard_service.dart';
 import '../services/task_dashboard_service.dart';
+import '../services/task_report_service.dart';
 import 'dashboard_page.dart';
 
 class LoginPage extends StatefulWidget {
@@ -18,6 +20,8 @@ class LoginPage extends StatefulWidget {
     this.taskDashboardService,
     this.supervisorDashboardService,
     this.leaveRequestService,
+    this.notificationService,
+    this.taskReportService,
     InternetConnection? internetConnection,
   }) : _internetConnection = internetConnection ?? InternetConnection();
 
@@ -25,6 +29,8 @@ class LoginPage extends StatefulWidget {
   final TaskDashboardService? taskDashboardService;
   final SupervisorDashboardService? supervisorDashboardService;
   final LeaveRequestService? leaveRequestService;
+  final NotificationService? notificationService;
+  final TaskReportService? taskReportService;
   final InternetConnection _internetConnection;
 
   @override
@@ -47,7 +53,19 @@ class _LoginPageState extends State<LoginPage> {
   String? _submissionMessage;
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+  }
+
+  @override
   void dispose() {
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.manual,
+        overlays: SystemUiOverlay.values,
+      ),
+    );
     _identityController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -125,6 +143,8 @@ class _LoginPageState extends State<LoginPage> {
             taskDashboardService: widget.taskDashboardService,
             supervisorDashboardService: widget.supervisorDashboardService,
             leaveRequestService: widget.leaveRequestService,
+            notificationService: widget.notificationService,
+            taskReportService: widget.taskReportService,
           ),
         ),
       );
@@ -182,29 +202,41 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final safeAreaTop = MediaQuery.paddingOf(context).top;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
         statusBarBrightness: Brightness.dark,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.light,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
       ),
-      child: Scaffold(
-        backgroundColor: const Color(0xFF003E32),
-        resizeToAvoidBottomInset: true,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            const Positioned.fill(
-              child: Image(
-                key: Key('login-background'),
-                image: AssetImage('assets/images/login_background.png'),
-                fit: BoxFit.cover,
-                alignment: Alignment.topCenter,
-              ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const Positioned.fill(
+            child: Image(
+              key: Key('login-background'),
+              image: AssetImage('assets/images/login_background.png'),
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
             ),
-            SafeArea(
+          ),
+          Scaffold(
+            backgroundColor: Colors.transparent,
+            resizeToAvoidBottomInset: true,
+            body: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  final logoTopSpacing =
+                      (MediaQuery.sizeOf(context).width * 0.42 -
+                              safeAreaTop -
+                              16 -
+                              57.5)
+                          .clamp(0.0, double.infinity)
+                          .toDouble();
                   return SingleChildScrollView(
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
@@ -219,14 +251,15 @@ class _LoginPageState extends State<LoginPage> {
                           double.infinity,
                         ),
                       ),
-                      child: Center(
+                      child: Align(
+                        alignment: Alignment.topCenter,
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 440),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              SizedBox(height: constraints.maxHeight * 0.08),
+                              SizedBox(height: logoTopSpacing),
                               Center(
                                 child: Container(
                                   key: const Key('login-logo-frame'),
@@ -470,8 +503,8 @@ class _LoginPageState extends State<LoginPage> {
                 },
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

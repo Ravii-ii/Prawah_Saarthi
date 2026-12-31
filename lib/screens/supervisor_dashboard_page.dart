@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/supervisor_dashboard_data.dart';
 import '../models/task_dashboard_data.dart';
+import '../models/task_report.dart';
 import '../models/user_role.dart';
 import '../services/supervisor_dashboard_service.dart';
 import '../services/leave_request_service.dart';
+import '../services/task_report_service.dart';
+import 'task_reports_page.dart';
 import 'supervisor_leave_requests_page.dart';
 import '../widgets/prawah_navigation.dart';
+import '../widgets/profile_screen.dart';
+import '../widgets/welcome_role_badge.dart';
 
 class _TaskDateFilter {
   const _TaskDateFilter({required this.startDate, required this.endDate});
@@ -36,6 +43,8 @@ class SupervisorDashboardPage extends StatefulWidget {
     required this.onSignOut,
     required this.service,
     this.leaveRequestService,
+    this.taskReportService,
+    this.email,
   });
 
   final EmployeeProfile profile;
@@ -48,6 +57,8 @@ class SupervisorDashboardPage extends StatefulWidget {
   final Future<void> Function() onSignOut;
   final SupervisorDashboardService? service;
   final LeaveRequestService? leaveRequestService;
+  final TaskReportService? taskReportService;
+  final String? email;
 
   @override
   State<SupervisorDashboardPage> createState() =>
@@ -57,6 +68,10 @@ class SupervisorDashboardPage extends StatefulWidget {
 class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedTab = 0;
+  int _pendingReportCount = 0;
+  int _pendingLeaveRequestCount = 0;
+  StreamSubscription<void>? _leaveChangesSubscription;
+  int _leaveCountRequestVersion = 0;
   String _taskFilter = 'All';
   bool _onlyUnassigned = false;
   _TaskDateFilter? _taskDateFilter;
@@ -76,10 +91,59 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _watchPendingLeaveRequests();
+  }
+
+  @override
   void dispose() {
+    unawaited(_leaveChangesSubscription?.cancel());
     _taskSearch.dispose();
     _workforceSearch.dispose();
     super.dispose();
+  }
+
+  void _watchPendingLeaveRequests() {
+    final service = widget.leaveRequestService;
+    if (service == null) return;
+    unawaited(_refreshPendingLeaveRequestCount());
+    _leaveChangesSubscription = service.watchSupervisorChanges().listen(
+      (_) => unawaited(_refreshPendingLeaveRequestCount()),
+      onError: (Object error, StackTrace stackTrace) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stackTrace,
+            library: 'pending leave request count',
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _refreshPendingLeaveRequestCount() async {
+    final service = widget.leaveRequestService;
+    if (service == null) return;
+    final requestVersion = ++_leaveCountRequestVersion;
+    try {
+      final requests = await service.loadSupervisorRequests();
+      if (!mounted || requestVersion != _leaveCountRequestVersion) return;
+      final count = requests
+          .where((request) => request.status == 'pending')
+          .length;
+      if (count != _pendingLeaveRequestCount) {
+        setState(() => _pendingLeaveRequestCount = count);
+      }
+    } on Exception catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'pending leave request count',
+        ),
+      );
+    }
   }
 
   void _returnToHome() {
@@ -103,6 +167,11 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
           service: service,
           onSaved: widget.onRetry,
           onBackPressed: _returnToHome,
+          profile: widget.profile,
+          email: widget.email,
+          isSigningOut: widget.isSigningOut,
+          onSignOut: widget.onSignOut,
+          navigationItems: _navigationItems(),
         ),
       ),
     );
@@ -116,6 +185,11 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
         builder: (_) => SupervisorCreateTaskPage(
           service: service,
           onBackPressed: _returnToHome,
+          profile: widget.profile,
+          email: widget.email,
+          isSigningOut: widget.isSigningOut,
+          onSignOut: widget.onSignOut,
+          navigationItems: _navigationItems(),
         ),
       ),
     );
@@ -189,6 +263,78 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
     );
   }
 
+  List<PrawahDrawerItem> _navigationItems() => [
+    PrawahDrawerItem(
+      label: 'Leave Requests',
+      icon: Icons.event_note_outlined,
+      onTap: _openLeaveRequests,
+      badgeCount: _pendingLeaveRequestCount,
+    ),
+    PrawahDrawerItem(
+      label: 'Create Task',
+      icon: Icons.add_task,
+      onTap: widget.isLoading ? () {} : _openCreateTask,
+    ),
+    PrawahDrawerItem(
+      label: 'Analytics',
+      icon: Icons.bar_chart_outlined,
+      onTap: _openAnalytics,
+    ),
+  ];
+
+  void _showReportTab() => setState(() => _selectedTab = 3);
+
+  void _setPendingReportCount(int count) {
+    if (!mounted || count == _pendingReportCount) return;
+    setState(() => _pendingReportCount = count);
+  }
+
+  void _openAnalytics() {
+    final dashboard = widget.dashboard;
+    if (dashboard == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Analytics are not available.')),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Analytics')),
+          body: _ReportsTab(dashboard: dashboard),
+        ),
+      ),
+    );
+  }
+
+  Future<TaskRecord?> _openTaskFromReport(TaskReport report) async {
+    final service = widget.service;
+    final reportService = widget.taskReportService;
+    if (service == null || reportService == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Task creation is not configured.')),
+      );
+      return null;
+    }
+    final createdTask = await Navigator.of(context).push<TaskRecord>(
+      MaterialPageRoute<TaskRecord>(
+        builder: (_) => SupervisorCreateTaskPage(
+          service: service,
+          report: report,
+          reportService: reportService,
+          onBackPressed: () => Navigator.of(context).pop(),
+          profile: widget.profile,
+          email: widget.email,
+          isSigningOut: widget.isSigningOut,
+          onSignOut: widget.onSignOut,
+          navigationItems: _navigationItems(),
+        ),
+      ),
+    );
+    if (createdTask != null && mounted) await widget.onRetry();
+    return createdTask;
+  }
+
   @override
   Widget build(BuildContext context) {
     final dashboard = widget.dashboard;
@@ -196,79 +342,17 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
       key: _scaffoldKey,
       appBar: PrawahAppBar(
         onMenuPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+        onNotificationsPressed: _showNotifications,
+        floating: true,
       ),
       endDrawer: PrawahNavigationDrawer(
-        items: [
-          PrawahDrawerItem(
-            label: 'Home',
-            icon: Icons.space_dashboard_outlined,
-            selected: _selectedTab == 0,
-            onTap: () => setState(() {
-              _selectedTab = 0;
-              _onlyUnassigned = false;
-            }),
-          ),
-          PrawahDrawerItem(
-            label: 'Tasks',
-            icon: Icons.assignment_outlined,
-            selected: _selectedTab == 1,
-            onTap: () => setState(() {
-              _selectedTab = 1;
-            }),
-          ),
-          PrawahDrawerItem(
-            label: 'Workforce',
-            icon: Icons.groups_outlined,
-            selected: _selectedTab == 2,
-            onTap: () => setState(() {
-              _selectedTab = 2;
-              _onlyUnassigned = false;
-            }),
-          ),
-          PrawahDrawerItem(
-            label: 'Leave Requests',
-            icon: Icons.event_note_outlined,
-            onTap: _openLeaveRequests,
-          ),
-          PrawahDrawerItem(
-            label: 'Reports',
-            icon: Icons.bar_chart_outlined,
-            selected: _selectedTab == 3,
-            onTap: () => setState(() {
-              _selectedTab = 3;
-              _onlyUnassigned = false;
-            }),
-          ),
-          PrawahDrawerItem(
-            label: 'Profile',
-            icon: Icons.person_outline,
-            selected: _selectedTab == 4,
-            onTap: () => setState(() {
-              _selectedTab = 4;
-              _onlyUnassigned = false;
-            }),
-          ),
-          PrawahDrawerItem(
-            label: 'Create task',
-            icon: Icons.add_task,
-            onTap: widget.isLoading ? () {} : _openCreateTask,
-          ),
-          PrawahDrawerItem(
-            label: 'Refresh dashboard',
-            icon: Icons.refresh,
-            onTap: widget.isLoading ? () {} : widget.onRetry,
-          ),
-          PrawahDrawerItem(
-            label: 'Notifications',
-            icon: Icons.notifications_none,
-            onTap: _showNotifications,
-          ),
-          PrawahDrawerItem(
-            label: widget.isSigningOut ? 'Signing out...' : 'Sign out',
-            icon: Icons.logout,
-            onTap: widget.isSigningOut ? () {} : widget.onSignOut,
-          ),
-        ],
+        displayName: widget.profile.displayName,
+        email: widget.email,
+        roleName: widget.profile.role.label,
+        accentColor: const Color(0xFF7454A5),
+        isSigningOut: widget.isSigningOut,
+        onSignOut: widget.onSignOut,
+        items: _navigationItems(),
       ),
       body: Column(
         children: [
@@ -320,84 +404,66 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
                     message: 'Supervisor dashboard data is unavailable.',
                     onRetry: widget.onRetry,
                   )
-                : _buildTab(dashboard),
+                : IndexedStack(
+                    index: _selectedTab,
+                    children: _buildTabs(dashboard),
+                  ),
           ),
         ],
       ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 8,
-              offset: const Offset(0, -2),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            NavigationBar(
-              selectedIndex: _selectedTab,
-              onDestinationSelected: (index) {
-                setState(() {
-                  _selectedTab = index;
-                  if (index != 1) _onlyUnassigned = false;
-                });
-              },
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.space_dashboard_outlined),
-                  selectedIcon: Icon(Icons.space_dashboard),
-                  label: 'Home',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.assignment_outlined),
-                  selectedIcon: Icon(Icons.assignment),
-                  label: 'Tasks',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.groups_outlined),
-                  selectedIcon: Icon(Icons.groups),
-                  label: 'Workforce',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.bar_chart_outlined),
-                  selectedIcon: Icon(Icons.bar_chart),
-                  label: 'Reports',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.person_outline),
-                  selectedIcon: Icon(Icons.person),
-                  label: 'Profile',
-                ),
-              ],
-            ),
-            const Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: SizedBox(
-                height: 1,
-                child: ColoredBox(color: Color(0xFFDDE3E1)),
-              ),
-            ),
-          ],
-        ),
+      bottomNavigationBar: PrawahBottomNavigationBar(
+        selectedIndex: _selectedTab,
+        onDestinationSelected: (index) {
+          setState(() {
+            _selectedTab = index;
+            if (index != 1) _onlyUnassigned = false;
+          });
+        },
+        destinations: [
+          const PrawahNavigationDestination(
+            icon: Icons.home_outlined,
+            selectedIcon: Icons.home,
+            label: 'Home',
+          ),
+          const PrawahNavigationDestination(
+            icon: Icons.assignment_outlined,
+            selectedIcon: Icons.assignment,
+            label: 'Tasks',
+          ),
+          const PrawahNavigationDestination(
+            icon: Icons.groups_outlined,
+            selectedIcon: Icons.groups,
+            label: 'Workforce',
+          ),
+          PrawahNavigationDestination(
+            icon: Icons.feedback_outlined,
+            selectedIcon: Icons.feedback,
+            label: 'Report',
+            badgeCount: _pendingReportCount,
+          ),
+          const PrawahNavigationDestination(
+            icon: Icons.person_outline,
+            selectedIcon: Icons.person,
+            label: 'Profile',
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildTab(SupervisorDashboardSnapshot dashboard) {
-    return switch (_selectedTab) {
-      0 => _HomeTab(
+  List<Widget> _buildTabs(SupervisorDashboardSnapshot dashboard) {
+    final reportService = widget.taskReportService;
+    return [
+      _HomeTab(
         profile: widget.profile,
         dashboard: dashboard,
         onAssignNewTask: _openAssignmentQueue,
         onCreateTask: _openCreateTask,
+        onShowReports: _showReportTab,
         onOpenTasks: () => setState(() => _selectedTab = 1),
         onOpenTask: _openTask,
       ),
-      1 => _TaskManagementTab(
+      _TaskManagementTab(
         dashboard: dashboard,
         searchController: _taskSearch,
         filters: _taskFilters,
@@ -412,19 +478,29 @@ class _SupervisorDashboardPageState extends State<SupervisorDashboardPage> {
         onClearUnassigned: () => setState(() => _onlyUnassigned = false),
         onOpenTask: _openTask,
       ),
-      2 => _WorkforceTab(
+      _WorkforceTab(
         dashboard: dashboard,
         searchController: _workforceSearch,
         selectedRole: _workforceRole,
         onRoleChanged: (role) => setState(() => _workforceRole = role),
       ),
-      3 => _ReportsTab(dashboard: dashboard),
-      _ => _ProfileTab(
+      if (reportService != null)
+        SupervisorTaskReportsTab(
+          service: reportService,
+          onAccept: _openTaskFromReport,
+          active: true,
+          visible: _selectedTab == 3,
+          onPendingCountChanged: _setPendingReportCount,
+        )
+      else
+        const Center(child: Text('Task reports are not configured.')),
+      _ProfileTab(
         profile: widget.profile,
+        email: widget.email,
         isSigningOut: widget.isSigningOut,
         onSignOut: widget.onSignOut,
       ),
-    };
+    ];
   }
 }
 
@@ -433,6 +509,7 @@ class _HomeTab extends StatelessWidget {
     required this.profile,
     required this.dashboard,
     required this.onCreateTask,
+    required this.onShowReports,
     required this.onAssignNewTask,
     required this.onOpenTasks,
     required this.onOpenTask,
@@ -441,6 +518,7 @@ class _HomeTab extends StatelessWidget {
   final EmployeeProfile profile;
   final SupervisorDashboardSnapshot dashboard;
   final VoidCallback onCreateTask;
+  final VoidCallback onShowReports;
   final VoidCallback onAssignNewTask;
   final VoidCallback onOpenTasks;
   final ValueChanged<TaskRecord> onOpenTask;
@@ -469,14 +547,8 @@ class _HomeTab extends StatelessWidget {
       children: [
         Container(
           key: const Key('supervisor-welcome-card'),
-          padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
-            gradient: const LinearGradient(
-              colors: [Color(0xFF102B50), Color(0xFF244D79)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
             boxShadow: [
               BoxShadow(
                 color: const Color(0xFF102B50).withValues(alpha: .16),
@@ -485,114 +557,152 @@ class _HomeTab extends StatelessWidget {
               ),
             ],
           ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Transform.scale(
+                    scale: 1.05,
+                    child: Image.asset(
+                      'assets/images/card_purple.png',
+                      key: const Key('supervisor-welcome-card-background'),
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Welcome, $name',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 23,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const WelcomeRoleBadge(role: 'SUPERVISOR'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Container(
+          key: const Key('supervisor-task-overview'),
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFFD5DBDD), width: 1),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          padding: const EdgeInsets.all(12),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'SUPERVISOR DASHBOARD',
-                style: TextStyle(
-                  color: Color(0xFFBDCEE2),
-                  fontSize: 11,
-                  letterSpacing: 1.2,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Welcome, $name',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 23,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Track field operations and keep every service request moving.',
-                style: TextStyle(color: Color(0xFFE0EAF5), height: 1.35),
+              const _SectionHeader(title: 'Task overview'),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  const columns = 2;
+                  const spacing = 8.0;
+                  final cardWidth =
+                      (constraints.maxWidth - spacing * (columns - 1)) /
+                      columns;
+                  return Wrap(
+                    spacing: spacing,
+                    runSpacing: spacing,
+                    children: [
+                      _StatCard(
+                        width: cardWidth,
+                        label: 'Total tasks',
+                        value: total,
+                        icon: Icons.assignment_outlined,
+                        color: const Color(0xFF315D8C),
+                      ),
+                      _StatCard(
+                        width: cardWidth,
+                        label: 'Awaiting assignment',
+                        value: awaiting,
+                        icon: Icons.person_add_alt_1_outlined,
+                        color: const Color(0xFFB36B19),
+                      ),
+                      _StatCard(
+                        width: cardWidth,
+                        label: 'In progress',
+                        value: inProgress,
+                        icon: Icons.sync_outlined,
+                        color: const Color(0xFF347F8C),
+                      ),
+                      _StatCard(
+                        width: cardWidth,
+                        label: 'Completed',
+                        value: completed,
+                        icon: Icons.task_alt,
+                        color: const Color(0xFF39805A),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
         ),
         const SizedBox(height: 20),
-        const _SectionHeader(title: 'Task overview'),
-        const SizedBox(height: 10),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 620 ? 4 : 2;
-            final cardWidth =
-                (constraints.maxWidth - 12 * (columns - 1)) / columns;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                _StatCard(
-                  width: cardWidth,
-                  label: 'Total tasks',
-                  value: total,
-                  icon: Icons.assignment_outlined,
-                  color: const Color(0xFF315D8C),
-                ),
-                _StatCard(
-                  width: cardWidth,
-                  label: 'Awaiting assignment',
-                  value: awaiting,
-                  icon: Icons.person_add_alt_1_outlined,
-                  color: const Color(0xFFB36B19),
-                ),
-                _StatCard(
-                  width: cardWidth,
-                  label: 'In progress',
-                  value: inProgress,
-                  icon: Icons.sync_outlined,
-                  color: const Color(0xFF347F8C),
-                ),
-                _StatCard(
-                  width: cardWidth,
-                  label: 'Completed',
-                  value: completed,
-                  icon: Icons.task_alt,
-                  color: const Color(0xFF39805A),
-                ),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 20),
-        const _SectionHeader(title: 'Quick actions'),
-        const SizedBox(height: 10),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            const spacing = 10.0;
-            final columns = constraints.maxWidth >= 700 ? 3 : 2;
-            final width =
-                (constraints.maxWidth - spacing * (columns - 1)) / columns;
-            return Wrap(
-              spacing: spacing,
-              runSpacing: spacing,
-              children: [
-                _QuickActionButton(
-                  width: width,
-                  label: 'Create Task',
-                  icon: Icons.add_task,
-                  filled: true,
-                  onPressed: onCreateTask,
-                ),
-                _QuickActionButton(
-                  width: width,
-                  label: 'Assign New Task',
-                  icon: Icons.assignment_ind_outlined,
-                  onPressed: onAssignNewTask,
-                ),
-                _QuickActionButton(
-                  width: width,
-                  label: 'View All Tasks',
-                  icon: Icons.view_list_outlined,
-                  onPressed: onOpenTasks,
-                ),
-              ],
-            );
-          },
+        Container(
+          key: const Key('supervisor-quick-actions'),
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFFD5DBDD), width: 1),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _SectionHeader(title: 'Quick actions'),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  const columns = 3;
+                  const spacing = 12.0;
+                  final width =
+                      (constraints.maxWidth - spacing * (columns - 1)) /
+                      columns;
+                  return Wrap(
+                    spacing: spacing,
+                    runSpacing: spacing,
+                    children: [
+                      _QuickActionButton(
+                        key: const Key('quick-action-create-task'),
+                        width: width,
+                        label: 'Create Task',
+                        icon: Icons.add,
+                        onPressed: onCreateTask,
+                      ),
+                      _QuickActionButton(
+                        key: const Key('quick-action-assign-task'),
+                        width: width,
+                        label: 'Assign Task',
+                        icon: Icons.group_add_outlined,
+                        onPressed: onAssignNewTask,
+                      ),
+                      _QuickActionButton(
+                        key: const Key('quick-action-report'),
+                        width: width,
+                        label: 'Report',
+                        icon: Icons.feedback_outlined,
+                        onPressed: onShowReports,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 22),
         Row(
@@ -1317,71 +1427,26 @@ class _ReportsTab extends StatelessWidget {
 class _ProfileTab extends StatelessWidget {
   const _ProfileTab({
     required this.profile,
+    required this.email,
     required this.isSigningOut,
     required this.onSignOut,
   });
 
   final EmployeeProfile profile;
+  final String? email;
   final bool isSigningOut;
   final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          color: Colors.white,
-          elevation: 1,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              children: [
-                const CircleAvatar(
-                  radius: 34,
-                  backgroundColor: Color(0xFFE7EEF6),
-                  foregroundColor: Color(0xFF234A73),
-                  child: Icon(Icons.admin_panel_settings_outlined, size: 34),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  profile.displayName ?? 'Supervisor',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 4),
-                const Text('Supervisor'),
-                const SizedBox(height: 18),
-                const Divider(),
-                _ProfileRow(
-                  icon: Icons.badge_outlined,
-                  label: 'Profile ID',
-                  value: profile.userId,
-                ),
-                _ProfileRow(
-                  icon: Icons.verified_user_outlined,
-                  label: 'Access',
-                  value: 'Authenticated supervisor',
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: isSigningOut ? null : onSignOut,
-          icon: isSigningOut
-              ? const SizedBox(
-                  height: 18,
-                  width: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.logout),
-          label: const Text('Sign out'),
-        ),
-      ],
+    return ProfileScreen(
+      name: profile.displayName,
+      role: profile.role,
+      municipalId: profile.municipalId,
+      email: email,
+      phone: profile.phone,
+      isSigningOut: isSigningOut,
+      onSignOut: onSignOut,
     );
   }
 }
@@ -1483,10 +1548,24 @@ class SupervisorCreateTaskPage extends StatefulWidget {
     super.key,
     required this.service,
     required this.onBackPressed,
+    this.report,
+    this.reportService,
+    this.profile,
+    this.email,
+    this.isSigningOut = false,
+    this.onSignOut,
+    this.navigationItems = const [],
   });
 
   final SupervisorDashboardService service;
   final VoidCallback onBackPressed;
+  final TaskReport? report;
+  final TaskReportService? reportService;
+  final EmployeeProfile? profile;
+  final String? email;
+  final bool isSigningOut;
+  final Future<void> Function()? onSignOut;
+  final List<PrawahDrawerItem> navigationItems;
 
   @override
   State<SupervisorCreateTaskPage> createState() =>
@@ -1503,9 +1582,22 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
   final _description = TextEditingController();
   final _instructions = TextEditingController();
   String _priority = 'medium';
+  DateTime? _startDate;
   DateTime? _dueDate;
   bool _isSaving = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final report = widget.report;
+    if (report != null) {
+      _title.text = report.title;
+      _address.text = report.location;
+      _description.text = report.description;
+      _priority = report.priority;
+    }
+  }
 
   @override
   void dispose() {
@@ -1527,44 +1619,101 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
     return null;
   }
 
-  Future<void> _selectDueDate() async {
+  Future<void> _selectStartDate() async {
     final today = DateTime.now();
     final selected = await showDatePicker(
       context: context,
-      initialDate: _dueDate ?? today,
+      initialDate: _startDate ?? today,
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
     if (selected != null && mounted) {
-      setState(() => _dueDate = selected);
+      setState(() {
+        _startDate = selected;
+        _error = null;
+        if (_dueDate != null && _dueDate!.isBefore(selected)) {
+          _dueDate = null;
+        }
+      });
+    }
+  }
+
+  Future<void> _selectDueDate() async {
+    final today = DateTime.now();
+    final firstDate = _startDate ?? DateTime(2000);
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _dueDate ?? _startDate ?? today,
+      firstDate: firstDate,
+      lastDate: DateTime(2100),
+    );
+    if (selected != null && mounted) {
+      setState(() {
+        _dueDate = selected;
+        _error = null;
+      });
     }
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_startDate == null || _dueDate == null) {
+      setState(() => _error = 'Start date and due date are required.');
+      return;
+    }
+    if (_dueDate!.isBefore(_startDate!)) {
+      setState(() => _error = 'Due date cannot be before start date.');
+      return;
+    }
     setState(() {
       _isSaving = true;
       _error = null;
     });
     try {
-      final createdTask = await widget.service.createTask(
-        title: _title.text.trim(),
-        department: _department.text.trim(),
-        taskType: _taskType.text.trim(),
-        address: _address.text.trim(),
-        description: _description.text.trim().isEmpty
-            ? null
-            : _description.text.trim(),
-        instructions: _instructions.text.trim().isEmpty
-            ? null
-            : _instructions.text.trim(),
-        priority: _priority,
-        dueDate: _dueDate == null
-            ? null
-            : '${_dueDate!.year.toString().padLeft(4, '0')}-'
-                  '${_dueDate!.month.toString().padLeft(2, '0')}-'
-                  '${_dueDate!.day.toString().padLeft(2, '0')}',
-      );
+      final report = widget.report;
+      final description = _description.text.trim().isEmpty
+          ? null
+          : _description.text.trim();
+      final instructions = _instructions.text.trim().isEmpty
+          ? null
+          : _instructions.text.trim();
+      final startDate = _formatDateForApi(_startDate!);
+      final dueDate = _formatDateForApi(_dueDate!);
+      final TaskRecord createdTask;
+      if (report == null) {
+        createdTask = await widget.service.createTask(
+          title: _title.text.trim(),
+          department: _department.text.trim(),
+          taskType: _taskType.text.trim(),
+          address: _address.text.trim(),
+          description: description,
+          instructions: instructions,
+          priority: _priority,
+          startDate: startDate,
+          dueDate: dueDate,
+        );
+      } else {
+        final reportService = widget.reportService;
+        if (reportService == null) {
+          setState(() {
+            _error = 'Report review is not configured.';
+            _isSaving = false;
+          });
+          return;
+        }
+        createdTask = await reportService.acceptReport(
+          reportId: report.reportId,
+          title: _title.text.trim(),
+          department: _department.text.trim(),
+          taskType: _taskType.text.trim(),
+          address: _address.text.trim(),
+          description: description,
+          instructions: instructions,
+          priority: _priority,
+          startDate: startDate,
+          dueDate: dueDate,
+        );
+      }
       if (!mounted) return;
       Navigator.of(context).pop(createdTask);
     } on Exception catch (error) {
@@ -1585,13 +1734,13 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
         onBackPressed: widget.onBackPressed,
       ),
       endDrawer: PrawahNavigationDrawer(
-        items: [
-          PrawahDrawerItem(
-            label: 'Home',
-            icon: Icons.space_dashboard_outlined,
-            onTap: widget.onBackPressed,
-          ),
-        ],
+        displayName: widget.profile?.displayName,
+        email: widget.email,
+        roleName: widget.profile?.role.label,
+        accentColor: const Color(0xFF7454A5),
+        isSigningOut: widget.isSigningOut,
+        onSignOut: widget.onSignOut,
+        items: widget.navigationItems,
       ),
       body: Form(
         key: _formKey,
@@ -1656,12 +1805,23 @@ class _SupervisorCreateTaskPageState extends State<SupervisorCreateTaskPage> {
             ),
             const SizedBox(height: 14),
             OutlinedButton.icon(
+              key: const Key('create-task-start-date'),
+              onPressed: _isSaving ? null : _selectStartDate,
+              icon: const Icon(Icons.event_outlined),
+              label: Text(
+                _startDate == null
+                    ? 'Add start date'
+                    : 'Start ${_formatDate(_startDate!.toIso8601String())}',
+              ),
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
               key: const Key('create-task-due-date'),
               onPressed: _isSaving ? null : _selectDueDate,
               icon: const Icon(Icons.event_outlined),
               label: Text(
                 _dueDate == null
-                    ? 'Add due date (optional)'
+                    ? 'Add due date'
                     : 'Due ${_formatDate(_dueDate!.toIso8601String())}',
               ),
             ),
@@ -1749,6 +1909,11 @@ class SupervisorTaskDetailsPage extends StatefulWidget {
     required this.service,
     required this.onSaved,
     required this.onBackPressed,
+    this.profile,
+    this.email,
+    this.isSigningOut = false,
+    this.onSignOut,
+    this.navigationItems = const [],
   });
 
   final TaskRecord task;
@@ -1756,6 +1921,11 @@ class SupervisorTaskDetailsPage extends StatefulWidget {
   final SupervisorDashboardService service;
   final Future<void> Function() onSaved;
   final VoidCallback onBackPressed;
+  final EmployeeProfile? profile;
+  final String? email;
+  final bool isSigningOut;
+  final Future<void> Function()? onSignOut;
+  final List<PrawahDrawerItem> navigationItems;
 
   @override
   State<SupervisorTaskDetailsPage> createState() =>
@@ -1829,64 +1999,86 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
         )
         .toList();
     final selected = Set<String>.from(_workerIds);
+    var searchQuery = '';
     final result = await showModalBottomSheet<Set<String>>(
       context: context,
       isScrollControlled: true,
       builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => SafeArea(
-          child: SizedBox(
-            height: MediaQuery.sizeOf(context).height * .72,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Select field workers',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
+        builder: (context, setSheetState) {
+          final filteredStaff = staff
+              .where((person) => _matchesMemberSearch(person, searchQuery))
+              .toList();
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * .72,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Select field workers',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, selected),
-                        child: const Text('Done'),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final person in staff)
-                        CheckboxListTile(
-                          value: selected.contains(person.id),
-                          title: Text(
-                            person.displayName.isEmpty
-                                ? 'Unnamed staff member'
-                                : person.displayName,
-                          ),
-                          subtitle: Text(
-                            '${person.municipalId}${person.access ? '' : ' · Inactive (currently assigned)'}',
-                          ),
-                          onChanged: (checked) => setSheetState(() {
-                            if (checked == true) {
-                              selected.add(person.id);
-                            } else {
-                              selected.remove(person.id);
-                            }
-                          }),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, selected),
+                          child: const Text('Done'),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: TextField(
+                      key: const Key('assignment-worker-search'),
+                      decoration: const InputDecoration(
+                        hintText: 'Search name or Municipal ID',
+                        prefixIcon: Icon(Icons.search),
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (value) =>
+                          setSheetState(() => searchQuery = value),
+                    ),
+                  ),
+                  Expanded(
+                    child: filteredStaff.isEmpty
+                        ? const Center(child: Text('No member found'))
+                        : ListView(
+                            children: [
+                              for (final person in filteredStaff)
+                                CheckboxListTile(
+                                  value: selected.contains(person.id),
+                                  title: Text(
+                                    person.displayName.isEmpty
+                                        ? 'Unnamed staff member'
+                                        : person.displayName,
+                                  ),
+                                  subtitle: Text(
+                                    '${person.municipalId} · ${person.role.label}'
+                                    '${person.access ? '' : ' · Inactive (currently assigned)'}',
+                                  ),
+                                  onChanged: (checked) => setSheetState(() {
+                                    if (checked == true) {
+                                      selected.add(person.id);
+                                    } else {
+                                      selected.remove(person.id);
+                                    }
+                                  }),
+                                ),
+                            ],
+                          ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
     if (result != null && mounted) setState(() => _workerIds = result);
@@ -1897,37 +2089,71 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
     required List<SupervisorPerson> people,
     required String? selectedId,
   }) async {
+    var searchQuery = '';
     return showDialog<String>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(title),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, ''),
-            child: const Text('Unassigned'),
-          ),
-          for (final person in people)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, person.id),
-              child: Row(
-                children: [
-                  Icon(
-                    selectedId == person.id
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
-                    color: const Color(0xFF234A73),
-                    size: 20,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final filteredPeople = people
+              .where((person) => _matchesMemberSearch(person, searchQuery))
+              .toList();
+          return SimpleDialog(
+            title: Text(title),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                child: TextField(
+                  key: const Key('assignment-member-search'),
+                  decoration: const InputDecoration(
+                    hintText: 'Search name or Municipal ID',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(person.displayName)),
-                  Text(
-                    person.municipalId,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
+                  onChanged: (value) =>
+                      setDialogState(() => searchQuery = value),
+                ),
               ),
-            ),
-        ],
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, ''),
+                child: const Text('Unassigned'),
+              ),
+              if (filteredPeople.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No member found'),
+                )
+              else
+                for (final person in filteredPeople)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, person.id),
+                    child: Row(
+                      children: [
+                        Icon(
+                          selectedId == person.id
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          color: const Color(0xFF234A73),
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(person.displayName),
+                              Text(
+                                '${person.municipalId} · ${person.role.label}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2004,13 +2230,13 @@ class _SupervisorTaskDetailsPageState extends State<SupervisorTaskDetailsPage> {
         onBackPressed: widget.onBackPressed,
       ),
       endDrawer: PrawahNavigationDrawer(
-        items: [
-          PrawahDrawerItem(
-            label: 'Home',
-            icon: Icons.space_dashboard_outlined,
-            onTap: widget.onBackPressed,
-          ),
-        ],
+        displayName: widget.profile?.displayName,
+        email: widget.email,
+        roleName: widget.profile?.role.label,
+        accentColor: const Color(0xFF7454A5),
+        isSigningOut: widget.isSigningOut,
+        onSignOut: widget.onSignOut,
+        items: widget.navigationItems,
       ),
       body: _isLoading && details == null
           ? const Center(child: CircularProgressIndicator())
@@ -2563,25 +2789,40 @@ class _StatCard extends StatelessWidget {
         elevation: 1,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
-          padding: const EdgeInsets.all(15),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(
-                radius: 19,
-                backgroundColor: color.withValues(alpha: .10),
-                foregroundColor: color,
-                child: Icon(icon, size: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  CircleAvatar(
+                    radius: 20,
+                    backgroundColor: color.withValues(alpha: .10),
+                    foregroundColor: color,
+                    child: Icon(icon, size: 20),
+                  ),
+                  Text(
+                    '$value',
+                    style: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                '$value',
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
-              Text(label, style: Theme.of(context).textTheme.bodySmall),
             ],
           ),
         ),
@@ -2590,43 +2831,76 @@ class _StatCard extends StatelessWidget {
   }
 }
 
-class _QuickActionButton extends StatelessWidget {
+class _QuickActionButton extends StatefulWidget {
   const _QuickActionButton({
+    super.key,
     required this.width,
     required this.label,
     required this.icon,
     required this.onPressed,
-    this.filled = false,
   });
 
   final double width;
   final String label;
   final IconData icon;
   final VoidCallback onPressed;
-  final bool filled;
+
+  @override
+  State<_QuickActionButton> createState() => _QuickActionButtonState();
+}
+
+class _QuickActionButtonState extends State<_QuickActionButton> {
+  static const _teal = Color(0xFF3F8C82);
+  static const _pressedColor = Color(0xFFE3E6E8);
+
+  bool _isPressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final child = Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, size: 19),
-        const SizedBox(width: 7),
-        Flexible(
-          child: Text(
-            label,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600),
+    return SizedBox(
+      width: widget.width,
+      child: Material(
+        borderRadius: BorderRadius.circular(12),
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onPressed,
+          onHighlightChanged: (highlighted) {
+            if (_isPressed != highlighted) {
+              setState(() => _isPressed = highlighted);
+            }
+          },
+          borderRadius: BorderRadius.circular(12),
+          child: Ink(
+            decoration: BoxDecoration(
+              color: _isPressed ? _pressedColor : Colors.white,
+              border: Border.all(color: _teal),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(widget.icon, size: 22, color: _teal),
+                const SizedBox(height: 6),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: const TextStyle(
+                      color: _teal,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ],
-    );
-    return SizedBox(
-      width: width,
-      height: 48,
-      child: filled
-          ? FilledButton(onPressed: onPressed, child: child)
-          : OutlinedButton(onPressed: onPressed, child: child),
+      ),
     );
   }
 }
@@ -2727,33 +3001,6 @@ class _PersonPill extends StatelessWidget {
       avatar: const Icon(Icons.person_outline, size: 16),
       backgroundColor: const Color(0xFFF0F4F8),
       side: BorderSide.none,
-    );
-  }
-}
-
-class _ProfileRow extends StatelessWidget {
-  const _ProfileRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Icon(icon, size: 19, color: const Color(0xFF64788E)),
-          const SizedBox(width: 10),
-          Expanded(child: Text(label)),
-          Flexible(child: Text(value, textAlign: TextAlign.end)),
-        ],
-      ),
     );
   }
 }
@@ -3014,4 +3261,16 @@ String _formatDate(String? value) {
       '${local.day.toString().padLeft(2, '0')}/${local.month.toString().padLeft(2, '0')}/${local.year}';
   if (value != null && value.length == 10) return date;
   return '$date ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+}
+
+String _formatDateForApi(DateTime value) =>
+    '${value.year.toString().padLeft(4, '0')}-'
+    '${value.month.toString().padLeft(2, '0')}-'
+    '${value.day.toString().padLeft(2, '0')}';
+
+bool _matchesMemberSearch(SupervisorPerson person, String query) {
+  final normalized = query.trim().toLowerCase();
+  return normalized.isEmpty ||
+      person.displayName.toLowerCase().contains(normalized) ||
+      person.municipalId.toLowerCase().contains(normalized);
 }

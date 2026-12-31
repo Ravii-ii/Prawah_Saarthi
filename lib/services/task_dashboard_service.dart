@@ -17,7 +17,7 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
   static const _municipalLoginFunction = 'login-with-municipal-id';
   static const _taskColumns =
       'task_id,title,description,case_id,department,service_type,task_type,'
-      'address,latitude,longitude,asset_id,priority,due_at,due_date,status,'
+      'address,latitude,longitude,asset_id,priority,due_at,start_date,due_date,status,'
       'created_by,'
       'assigned_crew_leader_id,assigned_inspector_id,instructions,'
       'task_template_id,template_version,rejection_reason,cancellation_reason,'
@@ -54,6 +54,8 @@ class SupabaseTaskDashboardService implements TaskDashboardService {
       role: role,
       firstName: _stringValue(data['first_name']),
       lastName: _stringValue(data['last_name']),
+      municipalId: _stringValue(data['municipal_id']),
+      phone: _stringValue(data['phone']),
     );
   }
 

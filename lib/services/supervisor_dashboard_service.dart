@@ -14,8 +14,9 @@ abstract interface class SupervisorDashboardService {
     required String taskType,
     required String address,
     required String priority,
+    required String startDate,
+    required String dueDate,
     String? description,
-    String? dueDate,
     String? instructions,
   });
 
@@ -72,8 +73,9 @@ class SupabaseSupervisorDashboardService implements SupervisorDashboardService {
     required String taskType,
     required String address,
     required String priority,
+    required String startDate,
+    required String dueDate,
     String? description,
-    String? dueDate,
     String? instructions,
   }) async {
     final response = await _client.functions.invoke(
@@ -86,6 +88,7 @@ class SupabaseSupervisorDashboardService implements SupervisorDashboardService {
         'address': address,
         'priority': priority,
         'description': description,
+        'start_date': startDate,
         'due_date': dueDate,
         'instructions': instructions,
       },
