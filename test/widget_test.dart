@@ -1517,7 +1517,7 @@ void main() {
       UserRole.supervisor: 'assets/images/card_purple.png',
       UserRole.fieldWorker: 'assets/images/card_orange.png',
       UserRole.crewLeader: 'assets/images/card_green.png',
-      UserRole.inspector: 'assets/images/card_green.png',
+      UserRole.inspector: 'assets/images/card_blue.png',
     };
 
     for (final entry in roleAssets.entries) {
@@ -1567,6 +1567,40 @@ void main() {
       expect(find.text('Profile ID'), findsNothing);
       expect(find.text('Access'), findsNothing);
       expect(find.byKey(const Key('profile-initials-avatar')), findsOneWidget);
+      if (entry.key == UserRole.inspector) {
+        const blue = Color(0xFF1E3A8A);
+        const lightBlue = Color(0xFFE8EEFB);
+        final avatar = tester.widget<CircleAvatar>(
+          find.byKey(const Key('profile-initials-avatar')),
+        );
+        final rolePill = tester.widget<Container>(
+          find
+              .ancestor(
+                of: find.byKey(const Key('profile-role-pill')),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        final municipalIcon = tester.widget<Icon>(
+          find.byIcon(Icons.badge_outlined),
+        );
+        final municipalIconTile = tester.widget<Container>(
+          find
+              .ancestor(
+                of: find.byIcon(Icons.badge_outlined),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        expect(avatar.backgroundColor, lightBlue);
+        expect(avatar.foregroundColor, blue);
+        expect((rolePill.decoration! as BoxDecoration).color, lightBlue);
+        expect(municipalIcon.color, blue);
+        expect(
+          (municipalIconTile.decoration! as BoxDecoration).color,
+          lightBlue,
+        );
+      }
 
       final signOut = find.byKey(const Key('profile-sign-out'));
       await tester.ensureVisible(signOut);

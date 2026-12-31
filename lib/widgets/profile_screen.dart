@@ -88,7 +88,7 @@ class ProfileScreen extends StatelessWidget {
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
-                                color: appearance.accent.withValues(alpha: 0.1),
+                                color: appearance.lightAccent,
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
@@ -140,9 +140,7 @@ class ProfileScreen extends StatelessWidget {
                         ),
                         child: CircleAvatar(
                           key: const Key('profile-initials-avatar'),
-                          backgroundColor: appearance.accent.withValues(
-                            alpha: 0.12,
-                          ),
+                          backgroundColor: appearance.lightAccent,
                           foregroundColor: appearance.accent,
                           child: Text(
                             _initials(name),
@@ -211,7 +209,7 @@ class _ProfileDetailRow extends StatelessWidget {
           width: 40,
           height: 40,
           decoration: BoxDecoration(
-            color: appearance.accent.withValues(alpha: 0.1),
+            color: appearance.lightAccent,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Icon(icon, size: 20, color: appearance.accent),
@@ -243,10 +241,17 @@ class _ProfileDetailRow extends StatelessWidget {
 }
 
 class _ProfileAppearance {
-  const _ProfileAppearance({required this.headerAsset, required this.accent});
+  const _ProfileAppearance({
+    required this.headerAsset,
+    required this.accent,
+    this.background,
+  });
 
   final String headerAsset;
   final Color accent;
+  final Color? background;
+
+  Color get lightAccent => background ?? accent.withValues(alpha: 0.1);
 
   factory _ProfileAppearance.forRole(UserRole? role) => switch (role) {
     UserRole.supervisor => const _ProfileAppearance(
@@ -257,9 +262,14 @@ class _ProfileAppearance {
       headerAsset: 'assets/images/card_orange.png',
       accent: Color(0xFFB36B19),
     ),
-    UserRole.crewLeader || UserRole.inspector => const _ProfileAppearance(
+    UserRole.crewLeader => const _ProfileAppearance(
       headerAsset: 'assets/images/card_green.png',
       accent: Color(0xFF39805A),
+    ),
+    UserRole.inspector => const _ProfileAppearance(
+      headerAsset: 'assets/images/card_blue.png',
+      accent: Color(0xFF1E3A8A),
+      background: Color(0xFFE8EEFB),
     ),
     null => const _ProfileAppearance(
       headerAsset: 'assets/images/card_green.png',
